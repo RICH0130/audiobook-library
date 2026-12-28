@@ -26,6 +26,14 @@ void main() {
       report.writeAsStringSync('$line\n', mode: FileMode.append, flush: true);
   report.writeAsStringSync('');
 
+  // iOS turns on accessibility semantics shortly after launch. If that lands
+  // inside a test, the framework reports it as a handle the test leaked.
+  setUpAll(() async {
+    for (var i = 0; i < 50 && !binding.semanticsEnabled; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+  });
+
   // Binding results also include errors that do not reach the test body.
   tearDownAll(() {
     binding.results.forEach((name, result) =>
