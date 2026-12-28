@@ -4,6 +4,7 @@ on:
   push:
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -29,9 +30,10 @@ jobs:
       - run: flutter analyze --no-fatal-infos
       - run: flutter test
 
-  ios-build:
+  # One job on purpose: macOS runners are scarce, so ask for a single machine.
+  ios:
     runs-on: macos-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Install Flutter
@@ -41,17 +43,6 @@ jobs:
       - run: flutter pub get --enforce-lockfile
       - name: Build for iPhone (unsigned)
         run: flutter build ios --release --no-codesign
-
-  ios-simulator:
-    runs-on: macos-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install Flutter
-        run: |
-          git clone --depth 1 -b "$FLUTTER_VERSION" https://github.com/flutter/flutter "$RUNNER_TEMP/flutter"
-          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
-      - run: flutter pub get --enforce-lockfile
       - name: Boot an iPhone simulator
         run: |
           UDID=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))] | last | .udid')
