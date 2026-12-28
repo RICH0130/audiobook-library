@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:audiobook_library/main.dart';
 import 'package:audiobook_library/models/models.dart';
 import 'package:audiobook_library/services/database.dart';
@@ -7,16 +9,35 @@ import 'package:audiobook_library/services/settings.dart';
 import 'package:audiobook_library/services/tts_player.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/common.dart' show Failure;
 import 'package:integration_test/integration_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../test/fixtures/sample_epub.dart';
 
-/// Runs on a simulator or phone against the real plugins:
-/// `flutter test integration_test -d <device>`
+/// Runs on a simulator or phone against the real plugins, either with
+/// `flutter test integration_test -d <device>` or as the app itself (see
+/// tool/ios_simulator_test.sh), which reads the report file written here.
 void main() {
-  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  final report = File('${Directory.systemTemp.path}/integration_report.txt');
+  void log(String line) =>
+      report.writeAsStringSync('$line\n', mode: FileMode.append, flush: true);
+  report.writeAsStringSync('');
+
+  // Binding results also include errors that do not reach the test body.
+  tearDownAll(() {
+    binding.results.forEach((name, result) =>
+        log(result is Failure ? 'FAIL $name\n${result.details}' : 'PASS $name'));
+    log('DONE');
+  });
+
+  void check(String name, Future<void> Function(WidgetTester) body) =>
+      testWidgets(name, (tester) {
+        log('START $name');
+        return body(tester).timeout(const Duration(minutes: 3));
+      });
 
   Future<void> waitFor(bool Function() done, String what, {int seconds = 60}) async {
     final end = DateTime.now().add(Duration(seconds: seconds));
@@ -26,7 +47,7 @@ void main() {
     }
   }
 
-  testWidgets('API key round-trips through the platform keystore', (tester) async {
+  check('API key round-trips through the platform keystore', (tester) async {
     final settings = AppSettings();
     await settings.load();
     await settings.setApiKey('sk-integration-test');
@@ -38,7 +59,7 @@ void main() {
     await settings.setApiKey('');
   });
 
-  testWidgets('imports a book, opens it and saves the tapped sentence', (tester) async {
+  check('imports a book, opens it and saves the tapped sentence', (tester) async {
     final db = AppDatabase.instance;
     final parsed = await EpubImporter.parse(sampleEpub);
     final id = await db.insertBook(
@@ -74,7 +95,7 @@ void main() {
     await db.deleteBook(id);
   });
 
-  testWidgets('real speech engine reads on to the next sentence and chapter end',
+  check('real speech engine reads on to the next sentence and chapter end',
       (tester) async {
     final player = TtsPlayer();
     await player.configure(language: 'zh-TW', rate: 0.5, pitch: 1);
@@ -92,7 +113,7 @@ void main() {
     player.dispose();
   });
 
-  testWidgets('downloads the Chinese fonts and builds a notes-only PDF', (tester) async {
+  check('downloads the Chinese fonts and builds a notes-only PDF', (tester) async {
     final pdf = await tester.runAsync(() => PdfExporter.build(
           book: Book(id: 1, title: '測試書', author: '作者', chapterCount: 1),
           chapters: [Chapter(bookId: 1, index: 0, title: '第一章', sentences: ['今天天氣很好。'])],
@@ -102,5 +123,5 @@ void main() {
           ],
         ));
     expect(String.fromCharCodes(pdf!), contains('NotoSansTC-Regular'));
-  }, timeout: const Timeout(Duration(minutes: 5)));
+  });
 }

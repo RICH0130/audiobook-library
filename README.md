@@ -24,7 +24,7 @@
 flutter pub get
 flutter run            # 接上手機或開模擬器
 flutter test           # 單元與畫面測試
-flutter test integration_test -d <裝置>   # 在模擬器或手機上測試真實語音、鑰匙圈、資料庫與 PDF
+tool/ios_simulator_test.sh <模擬器 UDID>   # 在 iOS 模擬器測試真實語音、鑰匙圈、資料庫與 PDF（需要 Mac）
 ```
 
 每次 push 會由 GitHub Actions 跑完所有測試、編譯 iPhone 版，並在 iOS 模擬器執行整合測試（見 `.github/workflows/ci.yml`）。
