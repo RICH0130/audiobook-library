@@ -1,0 +1,790 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>有聲書圖書館</title>
+<meta name="claude:search" content="有聲書圖書館是一個在瀏覽器裡使用的電子書閱讀器。匯入 EPUB、PDF 或 TXT 後以逐句逐字稿呈現，可用內建語音朗讀並同步高亮，畫重點、寫筆記，由 Claude 整理每章關鍵字與 ADHD 重點並匯出 PDF。介面以深青綠色為主，類似有聲書 App 與閱讀器。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0e1416);--ink:light-dark(#14211f,#e7efed);--mute:light-dark(#5b6b68,#9fb0ad);
+--band:#0b4f4a;--band-ink:#ffffff;--soft:light-dark(#e8f3f1,#16302d);--line:light-dark(#d9e4e2,#24383a);
+--acc:#ff6f59;--cur:light-dark(#d6efe9,#1f4a44);--kw:light-dark(#0b6b62,#5fd3c4);--card:light-dark(#f6faf9,#141e20)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Noto Sans TC",system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;overflow-x:clip}
+button,select,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.hidden{display:none!important}
+header{background:var(--band);color:var(--band-ink);position:sticky;top:0;z-index:5}
+.bar{display:flex;align-items:center;gap:8px;max-width:980px;margin:0 auto;padding:6px 12px;min-height:56px}
+.bar h1{font-size:19px;margin:0;flex:1;line-height:1.25;overflow:hidden}
+.bar h1 small{display:block;font-size:12px;font-weight:400;opacity:.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bar h1 span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bar h1.click{cursor:pointer}
+.bar h1.click span::after{content:' ▾';font-size:.8em;opacity:.8}
+@media(max-width:520px){body.reading #bSet{display:none}.bar .ib{min-width:40px;padding:0 4px}}
+.ib{background:transparent;border:0;color:inherit;min-width:44px;height:44px;border-radius:10px;display:inline-grid;place-items:center;font-size:14px;padding:0 8px}
+.ib:hover{background:rgb(255 255 255/.12)}
+.ib.on{background:var(--acc);color:#fff}
+.ib svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+main{max-width:980px;margin:0 auto;padding:16px}
+.btn{border:0;border-radius:12px;min-height:44px;padding:0 18px;background:var(--band);color:#fff;font-weight:500}
+.btn.alt{background:var(--soft);color:var(--ink)}
+.btn.acc{background:var(--acc);color:#fff}
+.btn:disabled{opacity:.5;cursor:default}
+/* library */
+.hero{background:var(--band);color:#fff;margin:-16px -16px 16px;padding:28px 16px 32px}
+.hero div{max-width:948px;margin:0 auto;display:grid;gap:18px;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);align-items:center}
+.hero h2{font-size:clamp(30px,6vw,46px);line-height:1.08;margin:0 0 10px}
+.hero p{margin:0 0 18px;opacity:.9;max-width:34em}
+.hero svg{width:100%;max-height:220px}
+@media(max-width:640px){.hero div{grid-template-columns:1fr}.hero svg{max-height:150px}}
+.books{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr))}
+.book{display:flex;gap:14px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;text-align:start;width:100%}
+.cover{flex:none;width:54px;height:74px;border-radius:6px;display:grid;place-items:center;font-size:24px;font-weight:700;color:#fff}
+.book b{display:block;font-size:16px;line-height:1.35}
+.book small{color:var(--mute);display:block}
+.prog{height:6px;background:var(--line);border-radius:3px;margin-top:8px;overflow:hidden}
+.prog i{display:block;height:100%;background:var(--kw)}
+.del{margin-inline-start:auto;flex:none;align-self:flex-start;background:none;border:0;color:var(--mute);min-width:44px;min-height:44px;border-radius:10px}
+.note-line{font-size:13px;color:var(--mute);margin-top:18px}
+/* reader */
+.focusbar{background:var(--acc);color:#fff;padding:8px 12px;border-radius:10px;margin-bottom:12px;font-size:14px}
+#text{padding-bottom:180px}
+#text h2{font-size:24px;line-height:1.3;margin:6px 0 18px}
+#text p{margin:0 0 1.1em}
+.s{border-radius:5px;padding:2px 1px;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:background .15s}
+.s:hover{background:var(--soft)}
+.s.cur{background:var(--cur);box-shadow:0 0 0 2px var(--cur)}
+.s.sel{outline:2px dashed var(--acc);outline-offset:1px}
+.s .kw{color:var(--kw);font-weight:700}
+.s u{text-decoration-color:var(--acc);text-decoration-thickness:3px;text-underline-offset:4px}
+.s[data-hl]{background:var(--hl)}
+.s.cur[data-hl]{box-shadow:0 0 0 2px var(--cur),inset 4px 0 0 var(--hl)}
+.ninline{display:block;margin:6px 0 4px;padding:6px 10px;border-inline-start:4px solid var(--hl,var(--acc));background:var(--card);font-size:.85em;color:var(--mute);border-radius:0 8px 8px 0}
+.focus p{margin-bottom:.6em}
+.player{position:fixed;inset:auto 0 0 0;background:var(--band);color:#fff;z-index:6;padding-bottom:env(safe-area-inset-bottom)}
+.player .bar{justify-content:center;gap:4px;min-height:64px}
+.play{width:56px;height:56px;border-radius:50%;background:var(--acc);border:0;color:#fff;display:grid;place-items:center}
+.play svg{width:26px;height:26px;fill:currentColor;stroke:none}
+.rate{background:rgb(255 255 255/.12);border:0;border-radius:10px;height:40px;padding:0 6px;color:#fff;font-size:15px}
+.rate option{color:#000}
+.actions{position:fixed;inset:auto 0 calc(64px + env(safe-area-inset-bottom)) 0;z-index:7;background:var(--bg);border-top:1px solid var(--line);box-shadow:0 -8px 24px rgb(0 0 0/.12)}
+.actions .in{max-width:980px;margin:0 auto;padding:12px 16px}
+.actions q{display:block;font-size:14px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:10px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.dot{width:40px;height:40px;border-radius:50%;border:3px solid transparent;background:var(--c)}
+.dot.on{border-color:var(--ink)}
+.drawer{position:fixed;inset:0;z-index:9;background:rgb(0 0 0/.4);display:flex}
+.drawer nav{background:var(--bg);width:min(340px,86vw);height:100%;overflow:auto;padding:12px}
+.drawer nav h3{margin:8px 8px 12px;font-size:16px}
+.drawer button{display:block;width:100%;text-align:start;background:none;border:0;padding:12px;border-radius:10px;min-height:44px}
+.drawer button.on{background:var(--soft);font-weight:700}
+.drawer button em{font-style:normal;color:var(--kw);font-size:13px;margin-inline-start:6px}
+/* panels */
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px}
+.card h3{margin:0;font-size:17px;flex:1}
+.one{background:var(--band);color:#fff;border-radius:10px;padding:10px 12px;margin:12px 0 10px;font-weight:500}
+.pts{margin:0;padding:0;list-style:none;counter-reset:p}
+.pts li{counter-increment:p;display:flex;gap:10px;margin-bottom:8px}
+.pts li::before{content:counter(p);flex:none;width:24px;height:24px;border-radius:50%;background:var(--acc);color:#fff;font-size:13px;display:grid;place-items:center;margin-top:2px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.chips span{border:1px solid var(--kw);color:var(--kw);border-radius:999px;padding:2px 10px;font-size:13px}
+.top{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+.top .grow{flex:1;min-width:180px}
+.mute{color:var(--mute)}
+.err{color:var(--acc);font-size:14px;margin-top:8px}
+.spin{display:inline-block;width:18px;height:18px;border:3px solid var(--line);border-top-color:var(--kw);border-radius:50%;animation:r 1s linear infinite;vertical-align:middle}
+@keyframes r{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.nq{font-size:14px;color:var(--mute);border-inline-start:4px solid var(--hl);padding-inline-start:10px;margin:6px 0}
+dialog{border:0;border-radius:16px;padding:0;width:min(520px,92vw);background:var(--bg);color:var(--ink)}
+dialog::backdrop{background:rgb(0 0 0/.45)}
+dialog .in{padding:18px}
+dialog h3{margin:0 0 10px}
+textarea,select.f{width:100%;border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--card);font-size:16px}
+label.f{display:block;margin:14px 0 6px;font-weight:500}
+input[type=range]{width:100%;accent-color:var(--band)}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:96px;background:#14211f;color:#fff;padding:10px 16px;border-radius:10px;z-index:20;max-width:90vw;font-size:14px}
+#pdfstage{position:fixed;left:-10000px;top:0;width:794px;background:#fff;color:#14211f}
+#pdfstage .blk{padding:0 56px}
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <button class="ib hidden" id="back" aria-label="返回"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></button>
+    <button class="ib hidden" id="toc" aria-label="章節目錄"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    <h1 id="title"><span>有聲書圖書館</span></h1>
+    <button class="ib hidden" id="bFocus" aria-label="ADHD 快讀：只看重點句" title="ADHD 快讀"><svg viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg></button>
+    <button class="ib hidden" id="bNotes" aria-label="筆記" title="筆記"><svg viewBox="0 0 24 24"><path d="M5 3h10l4 4v14H5z"/><path d="M9 11h6M9 15h6"/></svg></button>
+    <button class="ib hidden" id="bAdhd" aria-label="ADHD 重點與 PDF" title="重點與 PDF"><svg viewBox="0 0 24 24"><path d="M12 3l2.5 5.5L20 11l-5.5 2.5L12 19l-2.5-5.5L4 11l5.5-2.5z"/></svg></button>
+    <button class="ib" id="bSet" aria-label="設定" title="設定"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg></button>
+  </div>
+</header>
+
+<main>
+  <section id="vLib">
+    <div class="hero"><div>
+      <div>
+        <h2>把電子書變成<br>邊聽邊讀的逐字稿</h2>
+        <p>匯入 EPUB、PDF 或 TXT，手機語音一句一句唸給你聽，唸到哪裡就亮到哪裡。畫重點、寫筆記，再讓 Claude 幫你抓出每章重點。</p>
+        <div class="row">
+          <label class="btn acc" style="display:inline-grid;place-items:center" for="file">匯入電子書</label>
+          <input type="file" id="file" accept=".epub,.pdf,.txt,application/epub+zip,application/pdf,text/plain" class="hidden">
+          <span id="importing" class="hidden"><span class="spin"></span> 匯入中…</span>
+        </div>
+      </div>
+      <svg viewBox="0 0 320 200" aria-hidden="true">
+        <rect x="40" y="30" width="110" height="150" rx="8" fill="#e6f5c8"/>
+        <rect x="150" y="30" width="110" height="150" rx="8" fill="#ffffff"/>
+        <path d="M150 30v150" stroke="#0b4f4a" stroke-width="3"/>
+        <g fill="#0b4f4a" opacity=".35"><rect x="58" y="56" width="74" height="7" rx="3"/><rect x="58" y="72" width="64" height="7" rx="3"/><rect x="58" y="104" width="74" height="7" rx="3"/><rect x="58" y="120" width="50" height="7" rx="3"/><rect x="168" y="56" width="74" height="7" rx="3"/><rect x="168" y="104" width="70" height="7" rx="3"/><rect x="168" y="120" width="74" height="7" rx="3"/><rect x="168" y="136" width="44" height="7" rx="3"/></g>
+        <rect x="164" y="84" width="82" height="13" rx="4" fill="#ff6f59"/>
+        <g fill="none" stroke="#ff6f59" stroke-width="6" stroke-linecap="round"><path d="M282 76q14 24 0 48"/><path d="M296 62q24 38 0 76"/></g>
+      </svg>
+    </div></div>
+    <div id="books" class="books"></div>
+    <p class="note-line">書和筆記只存在這個瀏覽器裡，換手機或清除瀏覽器資料就會消失。示範書是為了 DEMO 寫的內容。</p>
+  </section>
+
+  <section id="vRead" class="hidden">
+    <div id="focusbar" class="focusbar hidden"></div>
+    <div id="text"></div>
+  </section>
+
+  <section id="vNotes" class="hidden"><div id="notes"></div></section>
+
+  <section id="vAdhd" class="hidden">
+    <div class="top">
+      <div class="grow"><div id="adone">已整理 0 章</div><div class="prog"><i id="abar" style="width:0"></i></div></div>
+      <button class="btn" id="aAll">整理全書</button>
+      <button class="btn acc" id="aPdf">匯出 PDF</button>
+    </div>
+    <p id="aNoAi" class="err hidden">這裡無法使用 Claude（可能是在分享連結中開啟）。請從你自己的 Claude 帳號打開這個頁面。</p>
+    <div id="cards"></div>
+  </section>
+</main>
+
+<div id="actions" class="actions hidden"><div class="in">
+  <q id="aq"></q>
+  <div class="row">
+    <button class="btn" id="acPlay">從這句開始唸</button>
+    <span class="row" id="dots"></span>
+    <button class="btn alt" id="acNote">寫筆記</button>
+    <button class="btn alt hidden" id="acDel">移除重點</button>
+    <button class="btn alt" id="acClose">關閉</button>
+  </div>
+</div></div>
+
+<div id="player" class="player hidden"><div class="bar">
+  <button class="ib" id="pPrevC" aria-label="上一章"><svg viewBox="0 0 24 24"><path d="M19 20L9 12l10-8zM5 19V5"/></svg></button>
+  <button class="ib" id="pPrev" aria-label="上一句"><svg viewBox="0 0 24 24"><path d="M11 17l-5-5 5-5M18 17l-5-5 5-5"/></svg></button>
+  <button class="play" id="pPlay" aria-label="播放"><svg viewBox="0 0 24 24" id="pIcon"><path d="M7 4l13 8-13 8z"/></svg></button>
+  <button class="ib" id="pNext" aria-label="下一句"><svg viewBox="0 0 24 24"><path d="M13 17l5-5-5-5M6 17l5-5-5-5"/></svg></button>
+  <button class="ib" id="pNextC" aria-label="下一章"><svg viewBox="0 0 24 24"><path d="M5 4l10 8-10 8zM19 5v14"/></svg></button>
+  <select class="rate" id="pRate" aria-label="語速">
+    <option value="0.8">0.8x</option><option value="1" selected>1.0x</option><option value="1.2">1.2x</option><option value="1.4">1.4x</option><option value="1.7">1.7x</option><option value="2">2.0x</option>
+  </select>
+</div></div>
+
+<div id="drawer" class="drawer hidden"><nav id="chlist"></nav></div>
+
+<dialog id="dNote"><form class="in" id="fNote">
+  <h3>筆記</h3>
+  <div class="nq" id="nq"></div>
+  <textarea id="nText" rows="5" placeholder="寫下你的想法…"></textarea>
+  <div class="row" style="justify-content:flex-end;margin-top:12px">
+    <button type="button" class="btn alt" id="nCancel">取消</button>
+    <button class="btn">儲存</button>
+  </div>
+</form></dialog>
+
+<dialog id="dSet"><div class="in">
+  <h3>設定</h3>
+  <label class="f" for="sVoice">朗讀聲音</label>
+  <select class="f" id="sVoice"></select>
+  <label class="f" for="sFont">字體大小 <span id="sFontV"></span></label>
+  <input type="range" id="sFont" min="15" max="28" step="1">
+  <label class="f" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="sKw" style="width:22px;height:22px"> 在內文標示關鍵字</label>
+  <div class="row" style="justify-content:flex-end;margin-top:16px"><button class="btn" id="sClose">完成</button></div>
+</div></dialog>
+
+<dialog id="dConfirm"><div class="in">
+  <h3 id="cT"></h3><p id="cM" class="mute"></p>
+  <div class="row" style="justify-content:flex-end"><button class="btn alt" id="cNo">取消</button><button class="btn acc" id="cYes">刪除</button></div>
+</div></dialog>
+
+<div id="pdfstage" aria-hidden="true"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const COLORS = ['#ffe08a','#b6e3b0','#a9d3f5','#f7b3c9'];
+const COVERS = ['#0b4f4a','#ff6f59','#2f6f9f','#7a5c2e','#4b6b2a'];
+
+/* ---------- storage (IndexedDB, with in-memory fallback) ---------- */
+let idb = null; const mem = {books:new Map(), notes:new Map(), insights:new Map()};
+const openDb = () => new Promise(res => {
+  try {
+    const r = indexedDB.open('audiobook-library', 1);
+    r.onupgradeneeded = () => { const d = r.result; d.createObjectStore('books',{keyPath:'id'}); d.createObjectStore('notes',{keyPath:'id'}); d.createObjectStore('insights',{keyPath:'id'}); };
+    r.onsuccess = () => res(r.result); r.onerror = () => res(null);
+  } catch { res(null); }
+});
+const tx = (store, mode, fn) => new Promise((res, rej) => {
+  if (!idb) { res(fn(null)); return; }
+  const t = idb.transaction(store, mode), s = t.objectStore(store); let out;
+  const r = fn(s); if (r && 'onsuccess' in r) r.onsuccess = () => out = r.result;
+  t.oncomplete = () => res(out); t.onerror = () => rej(t.error);
+});
+const all = store => idb ? tx(store,'readonly',s=>s.getAll()) : Promise.resolve([...mem[store].values()]);
+const put = (store, v) => idb ? tx(store,'readwrite',s=>s.put(v)) : (mem[store].set(v.id, v), Promise.resolve());
+const del = (store, id) => idb ? tx(store,'readwrite',s=>s.delete(id)) : (mem[store].delete(id), Promise.resolve());
+const prefs = (() => { try { return JSON.parse(localStorage.getItem('abl-prefs')||'{}'); } catch { return {}; } })();
+const savePrefs = () => { try { localStorage.setItem('abl-prefs', JSON.stringify(prefs)); } catch {} };
+prefs.font ??= 18; prefs.kw ??= true; prefs.rate ??= 1;
+
+/* ---------- text processing ---------- */
+const BLOCK = new Set(['p','div','br','li','h1','h2','h3','h4','h5','h6','blockquote','section','article','tr','pre','hr','dd','dt','figcaption']);
+function htmlToText(html) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  doc.querySelectorAll('script,style,head,rt,rp,noscript').forEach(e => e.remove());
+  let out = '';
+  const walk = n => {
+    if (n.nodeType === 3) { out += n.nodeValue.replace(/\s+/g, ' '); return; }
+    if (n.nodeType !== 1) return;
+    const b = BLOCK.has(n.localName); if (b) out += '\n';
+    n.childNodes.forEach(walk); if (b) out += '\n';
+  };
+  walk(doc.body || doc.documentElement);
+  return out.split('\n').map(l => l.trim()).filter(Boolean).join('\n');
+}
+function splitSentences(text) {
+  const out = [];
+  for (const para of text.split('\n')) {
+    const re = /[。！？!?；;…]+[」』”’）)]*|\.(?=\s)/g; let start = 0, m, got = false;
+    while ((m = re.exec(para))) { const s = para.slice(start, m.index + m[0].length).trim(); if (s) { out.push(s); got = true; } start = m.index + m[0].length; }
+    const rest = para.slice(start).trim(); if (rest) { out.push(rest); got = true; }
+    if (got) out[out.length-1] += '\n';
+  }
+  const res = [];
+  for (const s of out) {
+    if (s.length <= 160) { res.push(s); continue; }
+    let buf = '';
+    for (const ch of s) { buf += ch; if (buf.length >= 80 && '，,、：:'.includes(ch)) { res.push(buf); buf = ''; } }
+    if (buf) res.push(buf);
+  }
+  return res;
+}
+
+/* ---------- EPUB import ---------- */
+async function parseEpub(file) {
+  if (!window.JSZip) throw new Error('解析元件載入失敗，請重新整理頁面');
+  let zip; try { zip = await JSZip.loadAsync(file); } catch { throw new Error('無法讀取這個檔案，請確認是 EPUB 格式'); }
+  const read = p => { const f = zip.file(p) || zip.file(decodeURIComponent(p)); return f ? f.async('string') : null; };
+  const xml = s => new DOMParser().parseFromString(s, 'application/xml');
+  if (zip.file('META-INF/encryption.xml')) {
+    const enc = await read('META-INF/encryption.xml');
+    if (/EncryptedData/.test(enc) && !/obfuscation/i.test(enc)) throw new Error('這本書有 DRM 加密，無法讀取');
+  }
+  const container = await read('META-INF/container.xml');
+  if (!container) throw new Error('這不是有效的 EPUB 檔');
+  const opfPath = xml(container).querySelector('rootfile')?.getAttribute('full-path');
+  const opfText = opfPath && await read(opfPath);
+  if (!opfText) throw new Error('找不到書籍內容描述檔');
+  const opf = xml(opfText), dir = opfPath.includes('/') ? opfPath.slice(0, opfPath.lastIndexOf('/') + 1) : '';
+  const resolve = (base, href) => { const u = new URL(href, 'https://x/' + base); return decodeURIComponent(u.pathname.slice(1)); };
+  const byTag = (root, tag) => [...root.getElementsByTagName('*')].filter(e => e.localName === tag);
+  const meta = t => byTag(opf, t)[0]?.textContent?.trim();
+  const items = {}; let navHref = null, ncxHref = null;
+  for (const it of byTag(opf, 'item')) {
+    const id = it.getAttribute('id'), href = resolve(dir, it.getAttribute('href') || '');
+    items[id] = href;
+    if ((it.getAttribute('properties') || '').split(/\s+/).includes('nav')) navHref = href;
+    if (it.getAttribute('media-type') === 'application/x-dtbncx+xml') ncxHref = href;
+  }
+  const spine = byTag(opf, 'itemref').map(r => items[r.getAttribute('idref')]).filter(Boolean);
+  const titles = {};
+  if (ncxHref) { const t = await read(ncxHref); if (t) for (const np of byTag(xml(t), 'navPoint')) {
+    const label = byTag(np, 'text')[0]?.textContent?.trim(), src = byTag(np, 'content')[0]?.getAttribute('src');
+    if (label && src) { const f = resolve(ncxHref.slice(0, ncxHref.lastIndexOf('/') + 1), src.split('#')[0]); titles[f] ??= label; }
+  } }
+  if (navHref) { const t = await read(navHref); if (t) { const d = new DOMParser().parseFromString(t, 'text/html');
+    for (const a of d.querySelectorAll('nav a[href]')) { const f = resolve(navHref.slice(0, navHref.lastIndexOf('/') + 1), a.getAttribute('href').split('#')[0]); const l = a.textContent.trim(); if (l) titles[f] ??= l; }
+  } }
+  const chapters = []; let n = 0;
+  for (const href of spine) {
+    const h = await read(href); if (!h) continue;
+    const text = htmlToText(h); if (text.replace(/\s/g, '').length < 20) continue;
+    n++; const first = text.split('\n')[0];
+    chapters.push({ title: titles[href] || (first.length <= 30 ? first : `第 ${n} 節`), sentences: splitSentences(text) });
+  }
+  if (!chapters.length) throw new Error('這本書裡找不到可閱讀的文字');
+  return { title: meta('title') || file.name.replace(/\.epub$/i, ''), author: byTag(opf, 'creator').map(e => e.textContent.trim()).filter(Boolean).join('、') || '未知作者', chapters };
+}
+
+/* ---------- TXT import ---------- */
+const CH_RE = /^\s*(第[0-9０-９一二三四五六七八九十百千零〇两兩]+[章回節卷部篇]|chapter\s+\d+|序章|序言|前言|楔子|後記|尾聲)/i;
+function chunkChapters(lines, label) {
+  const chapters = []; let cur = null;
+  for (const l of lines) {
+    if (CH_RE.test(l) && l.length <= 40) { cur = { title: l.trim(), text: [] }; chapters.push(cur); continue; }
+    if (!cur) { cur = { title: '開頭', text: [] }; chapters.push(cur); }
+    cur.text.push(l);
+  }
+  let out = chapters.filter(c => c.text.join('').replace(/\s/g, '').length >= 8);
+  if (out.length < 2) { // no headings found: split every ~3000 characters at a paragraph break
+    out = []; let buf = [], len = 0;
+    for (const l of lines) { buf.push(l); len += l.length; if (len >= 3000) { out.push({ title: `第 ${out.length + 1} 部分`, text: buf }); buf = []; len = 0; } }
+    if (buf.join('').trim()) out.push({ title: `第 ${out.length + 1} 部分`, text: buf });
+  }
+  return out.map(c => ({ title: c.title, sentences: splitSentences(c.text.join('\n')) }));
+}
+async function parseTxt(file) {
+  const buf = await file.arrayBuffer();
+  let text;
+  try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); }
+  catch { try { text = new TextDecoder('big5').decode(buf); } catch { text = new TextDecoder('gb18030').decode(buf); } }
+  text = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+  if (lines.join('').length < 20) throw new Error('這個 TXT 檔沒有足夠的文字');
+  return { title: file.name.replace(/\.txt$/i, ''), author: '未知作者', chapters: chunkChapters(lines, '第') };
+}
+
+/* ---------- PDF import ---------- */
+async function parsePdf(file) {
+  const lib = window.pdfjsLib;
+  if (!lib) throw new Error('PDF 元件載入失敗，請重新整理頁面');
+  lib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  let pdf;
+  try { pdf = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise; }
+  catch (e) { throw new Error(e?.name === 'PasswordException' ? '這個 PDF 有密碼保護，無法讀取' : '無法讀取這個 PDF 檔'); }
+  const pages = [];
+  for (let p = 1; p <= pdf.numPages; p++) {
+    const tc = await (await pdf.getPage(p)).getTextContent();
+    let lines = [], line = '';
+    for (const it of tc.items) { line += it.str; if (it.hasEOL) { lines.push(line.trim()); line = ''; } }
+    if (line.trim()) lines.push(line.trim());
+    // join wrapped lines; keep a break only after sentence-ending punctuation or short heading-like lines
+    let text = '', last = '';
+    for (const l of lines.filter(Boolean)) {
+      const prev = text.slice(-1);
+      if (!text) text = l;
+      else if (/[。！？!?」』”：:]$/.test(text) || CH_RE.test(l) || (CH_RE.test(last) && last.length <= 40)) text += '\n' + l;
+      else text += (/[A-Za-z0-9,]$/.test(prev) && /^[A-Za-z0-9]/.test(l) ? ' ' : '') + l;
+      last = l;
+    }
+    pages.push(text);
+  }
+  if (pages.join('').replace(/\s/g, '').length < 20) throw new Error('這個 PDF 沒有可讀取的文字（可能是掃描的圖片檔）');
+  // chapters from the PDF outline when present
+  let chapters = [];
+  try {
+    const outline = await pdf.getOutline();
+    if (outline?.length >= 2) {
+      const marks = [];
+      for (const o of outline) {
+        let dest = o.dest; if (typeof dest === 'string') dest = await pdf.getDestination(dest);
+        if (Array.isArray(dest)) { const idx = await pdf.getPageIndex(dest[0]); marks.push({ title: o.title.trim(), page: idx }); }
+      }
+      marks.sort((a, b) => a.page - b.page);
+      if (marks.length >= 2) {
+        if (marks[0].page > 0) marks.unshift({ title: '開頭', page: 0 });
+        chapters = marks.map((m, i) => ({ title: m.title, sentences: splitSentences(pages.slice(m.page, i + 1 < marks.length ? Math.max(m.page + 1, marks[i + 1].page) : pages.length).join('\n')) }))
+          .filter(c => c.sentences.join('').replace(/\s/g, '').length >= 20);
+      }
+    }
+  } catch {}
+  if (chapters.length < 2) {
+    const lines = pages.join('\n').split('\n').filter(Boolean);
+    const byHead = chunkChapters(lines, '第');
+    if (byHead.length >= 2 && !/^第 \d+ 部分$/.test(byHead[0].title)) chapters = byHead;
+    else { chapters = []; for (let p = 0; p < pages.length; p += 10) { const sents = splitSentences(pages.slice(p, p + 10).join('\n')); if (sents.length) chapters.push({ title: `第 ${p + 1}–${Math.min(p + 10, pages.length)} 頁`, sentences: sents }); } }
+  }
+  let title = file.name.replace(/\.pdf$/i, ''), author = '未知作者';
+  try { const m = await pdf.getMetadata(); const t = m?.info?.Title?.trim(); if (t && !/\.(html?|docx?|pdf|txt|indd|pages)$/i.test(t) && !/^(untitled|無標題|microsoft word)/i.test(t)) title = t; if (m?.info?.Author?.trim()) author = m.info.Author.trim(); } catch {}
+  return { title, author, chapters };
+}
+
+const SAMPLE = {
+  id: 'sample', title: '示範書：專注力小練習', author: 'DEMO 示範內容', sample: true,
+  chapters: [
+    { title: '第一章 為什麼總是分心', text: '你是不是也有過這種經驗：打開一本書，讀了三行就想拿手機？這不是你不夠努力。大腦天生會被新鮮的刺激吸引，手機通知正好利用了這一點。\n專注力其實比較像肌肉，而不是天生固定的能力。只要用對方法，每天練習一點點，就能慢慢變強。\n第一步是降低開始的門檻。與其要求自己讀一小時，不如先設定十分鐘。十分鐘短到不會讓人抗拒，卻足夠進入狀態。\n第二步是減少干擾。把手機放到另一個房間，或打開勿擾模式。環境越單純，大腦需要對抗的誘惑就越少。' },
+    { title: '第二章 用耳朵幫眼睛', text: '很多人發現，一邊聽一邊看，比只用眼睛讀更容易跟上。聲音會帶著你往前走，不容易在同一行來回打轉。\n這種方式叫做雙重輸入。當耳朵和眼睛同時接收同一段內容，記憶會更牢固，也比較不會走神。\n剛開始可以把語速調慢一點，等習慣之後再加快。找到讓你覺得「剛剛好」的速度，比追求讀得快更重要。\n讀到重要的句子時，順手畫個重點。之後回顧時，只看重點就能快速想起整章內容。' },
+    { title: '第三章 把重點變成行動', text: '讀完一章之後，花一分鐘問自己：這章最重要的三件事是什麼？如果答不出來，代表需要回頭看重點。\n寫筆記時，不要抄原文，而是用自己的話說一次。能用自己的話解釋，才是真的理解。\n最後，挑一件今天就能做的小事。例如明天早上先讀十分鐘再看手機。知識只有變成行動，才會真正改變生活。\n記得對自己有耐心。分心很正常，重要的是每次分心後，都能溫柔地把注意力帶回來。' }
+  ]
+};
+SAMPLE.chapters.forEach(c => { c.sentences = splitSentences(c.text); delete c.text; });
+
+/* ---------- state ---------- */
+let books = [], notes = [], insights = {}, view = 'lib', book = null, ch = 0, focus = false, selected = -1;
+const hot = window.claude?.hot;
+
+function toast(msg) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.append(t); setTimeout(() => t.remove(), 3200); }
+function confirmBox(title, msg) { return new Promise(res => { $('cT').textContent = title; $('cM').textContent = msg; const d = $('dConfirm'); d.showModal(); $('cYes').onclick = () => { d.close(); res(true); }; $('cNo').onclick = () => { d.close(); res(false); }; }); }
+
+async function load() {
+  idb = await openDb();
+  books = await all('books');
+  if (!books.find(b => b.id === 'sample') && !prefs.sampleRemoved) { const s = { ...SAMPLE, added: 0, ch: 0, si: 0 }; await put('books', s); books.push(s); }
+  notes = await all('notes');
+  insights = Object.fromEntries((await all('insights')).map(i => [i.id, i]));
+  books.sort((a, b) => (b.added || 0) - (a.added || 0));
+}
+
+/* ---------- views ---------- */
+function show(v) {
+  view = v; selected = -1; $('actions').classList.add('hidden');
+  for (const [k, id] of [['lib','vLib'],['read','vRead'],['notes','vNotes'],['adhd','vAdhd']]) $(id).classList.toggle('hidden', k !== v);
+  const inBook = v !== 'lib';
+  $('back').classList.toggle('hidden', !inBook);
+  $('toc').classList.add('hidden');
+  $('title').classList.toggle('click', v === 'read');
+  document.body.classList.toggle('reading', v === 'read');
+  $('bFocus').classList.toggle('hidden', v !== 'read');
+  $('bNotes').classList.toggle('hidden', !inBook);
+  $('bAdhd').classList.toggle('hidden', !inBook);
+  $('player').classList.toggle('hidden', v !== 'read');
+  $('bNotes').classList.toggle('on', v === 'notes');
+  $('bAdhd').classList.toggle('on', v === 'adhd');
+  $('bFocus').classList.toggle('on', focus);
+  if (v !== 'read') player.stop();
+  setTitle(); window.scrollTo(0, 0);
+  if (v === 'lib') renderLib(); else if (v === 'read') renderText(true); else if (v === 'notes') renderNotes(); else renderAdhd();
+}
+function setTitle() {
+  const t = $('title');
+  if (view === 'lib') t.innerHTML = '<span>有聲書圖書館</span>';
+  else { const sub = view === 'read' ? book.chapters[ch].title : view === 'notes' ? '筆記' : 'ADHD 重點模式'; t.innerHTML = `<small>${esc(book.title)}</small><span>${esc(sub)}</span>`; }
+}
+
+function renderLib() {
+  $('books').innerHTML = books.map((b, i) => {
+    const p = Math.round(((b.ch || 0) + 1) / b.chapters.length * 100);
+    return `<div class="book" role="button" tabindex="0" data-id="${esc(b.id)}">
+      <div class="cover" style="background:${COVERS[i % COVERS.length]}">${esc([...b.title][0] || '書')}</div>
+      <div style="flex:1"><b>${esc(b.title)}</b><small>${esc(b.author)}</small>
+      <div class="prog"><i style="width:${p}%"></i></div><small>第 ${(b.ch || 0) + 1} / ${b.chapters.length} 章</small></div>
+      <button class="del" data-del="${esc(b.id)}" aria-label="刪除 ${esc(b.title)}">✕</button></div>`;
+  }).join('') || '<p class="mute">書架是空的，按上面的「匯入電子書」加入第一本書。</p>';
+}
+
+function openBook(id) { book = books.find(b => b.id === id); if (!book) return; ch = Math.min(book.ch || 0, book.chapters.length - 1); player.idx = book.si || 0; focus = false; show('read'); }
+
+/* ---------- reader ---------- */
+const kwOf = () => prefs.kw ? (insights[`${book.id}:${ch}`]?.keywords || []) : [];
+const noteAt = (c, i) => notes.find(n => n.bookId === book.id && n.ch === c && n.si === i);
+function sentenceHtml(i, word) {
+  let s = book.chapters[ch].sentences[i].replace(/\n$/, '');
+  const kws = kwOf(), n = s.length, kw = new Array(n).fill(false), sp = new Array(n).fill(false);
+  for (const k of kws) { if (!k) continue; let f = 0, j; while ((j = s.indexOf(k, f)) >= 0) { for (let x = j; x < j + k.length; x++) kw[x] = true; f = j + k.length; } }
+  if (word) for (let x = word[0]; x < Math.min(n, word[1]); x++) sp[x] = true;
+  let out = '', st = 0;
+  for (let x = 1; x <= n; x++) if (x === n || kw[x] !== kw[st] || sp[x] !== sp[st]) {
+    let seg = esc(s.slice(st, x)); if (kw[st]) seg = `<b class="kw">${seg}</b>`; if (sp[st]) seg = `<u>${seg}</u>`; out += seg; st = x;
+  }
+  return out;
+}
+function visibleSet() {
+  const ss = book.chapters[ch].sentences; if (!focus) return null;
+  const kws = insights[`${book.id}:${ch}`]?.keywords || [];
+  return new Set(ss.map((s, i) => i).filter(i => noteAt(ch, i) || kws.some(k => ss[i].includes(k))));
+}
+function renderText(scroll) {
+  const c = book.chapters[ch], vis = visibleSet();
+  document.documentElement.style.setProperty('--fs', prefs.font + 'px');
+  $('text').style.fontSize = prefs.font + 'px';
+  $('focusbar').classList.toggle('hidden', !focus);
+  if (focus) $('focusbar').textContent = `ADHD 快讀中：只顯示 ${vis.size} / ${c.sentences.length} 句重點句（含關鍵字或你畫過的重點）`;
+  $('text').classList.toggle('focus', focus);
+  let html = `<h2>${esc(c.title)}</h2><p>`;
+  c.sentences.forEach((s, i) => {
+    if (vis && !vis.has(i)) return;
+    const n = noteAt(ch, i);
+    html += `<span class="s${i === player.idx ? ' cur' : ''}" data-i="${i}"${n ? ` data-hl style="--hl:${n.color}"` : ''}>${sentenceHtml(i)}</span>`;
+    if (n?.text) html += `<span class="ninline" style="--hl:${n.color}">✎ ${esc(n.text)}</span>`;
+    if (focus || s.endsWith('\n')) html += '</p><p>';
+  });
+  $('text').innerHTML = html + '</p>';
+  if (scroll) scrollToCur(true);
+}
+function scrollToCur(force) {
+  const el = document.querySelector(`.s[data-i="${player.idx}"]`); if (!el) return;
+  const r = el.getBoundingClientRect(), vh = innerHeight;
+  if (force || r.top < 70 || r.bottom > vh - 200) window.scrollTo({ top: scrollY + r.top - vh * 0.3, behavior: force ? 'auto' : 'smooth' });
+}
+function markCurrent(word) {
+  document.querySelectorAll('.s.cur').forEach(e => { e.classList.remove('cur'); e.innerHTML = sentenceHtml(+e.dataset.i); });
+  const el = document.querySelector(`.s[data-i="${player.idx}"]`);
+  if (el) { el.classList.add('cur'); el.innerHTML = sentenceHtml(player.idx, word); }
+}
+function saveProgress() { if (!book) return; book.ch = ch; book.si = player.idx; put('books', book); }
+function openChapter(i, autoplay) {
+  player.stop(); ch = i; player.idx = 0; saveProgress(); setTitle(); renderText(true);
+  if (autoplay) player.play();
+}
+
+/* ---------- speech ---------- */
+const synth = window.speechSynthesis;
+const player = {
+  idx: 0, playing: false, token: 0,
+  voice() { const vs = synth?.getVoices() || []; return vs.find(v => v.voiceURI === prefs.voice) || vs.find(v => /zh[-_]TW/i.test(v.lang)) || vs.find(v => /^zh/i.test(v.lang)) || null; },
+  play() {
+    if (!synth) { toast('這個瀏覽器不支援語音朗讀'); return; }
+    this.playing = true; setIcon(); this.speak();
+  },
+  speak() {
+    const ss = book.chapters[ch].sentences, vis = visibleSet();
+    while (vis && this.idx < ss.length && !vis.has(this.idx)) this.idx++;
+    if (this.idx >= ss.length) {
+      this.playing = false; setIcon();
+      if (ch < book.chapters.length - 1) openChapter(ch + 1, true);
+      return;
+    }
+    const tok = ++this.token, text = ss[this.idx].trim();
+    markCurrent(); scrollToCur(); saveProgress();
+    const u = new SpeechSynthesisUtterance(text), v = this.voice();
+    if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'zh-TW';
+    u.rate = +prefs.rate;
+    const lead = ss[this.idx].length - ss[this.idx].trimStart().length;
+    u.onboundary = e => { if (tok !== this.token || e.charIndex == null) return; const len = e.charLength || 1; markCurrent([e.charIndex + lead, e.charIndex + lead + len]); };
+    u.onend = () => { if (tok !== this.token || !this.playing) return; this.idx++; this.speak(); };
+    u.onerror = e => { if (tok !== this.token) return; if (e.error === 'interrupted' || e.error === 'canceled') return; this.playing = false; setIcon(); toast('朗讀中斷：' + e.error); };
+    synth.cancel(); synth.speak(u);
+  },
+  pause() { this.playing = false; this.token++; synth?.cancel(); setIcon(); markCurrent(); },
+  stop() { this.pause(); },
+  jump(i) { this.idx = Math.max(0, Math.min(i, book.chapters[ch].sentences.length - 1)); saveProgress(); if (this.playing) this.speak(); else { markCurrent(); scrollToCur(); } }
+};
+function setIcon() { $('pIcon').innerHTML = player.playing ? '<path d="M6 4h4v16H6zM14 4h4v16h-4z"/>' : '<path d="M7 4l13 8-13 8z"/>'; $('pPlay').setAttribute('aria-label', player.playing ? '暫停' : '播放'); }
+function fillVoices() {
+  const vs = synth?.getVoices() || [], cur = player.voice();
+  const zh = vs.filter(v => /^zh/i.test(v.lang)), other = vs.filter(v => !/^zh/i.test(v.lang));
+  $('sVoice').innerHTML = (zh.length ? zh : []).concat(other).map(v => `<option value="${esc(v.voiceURI)}"${cur && cur.voiceURI === v.voiceURI ? ' selected' : ''}>${esc(v.name)}（${esc(v.lang)}）</option>`).join('') || '<option>使用系統預設聲音</option>';
+}
+if (synth) synth.onvoiceschanged = fillVoices;
+
+/* ---------- notes ---------- */
+function openActions(i) {
+  selected = i;
+  document.querySelectorAll('.s.sel').forEach(e => e.classList.remove('sel'));
+  document.querySelector(`.s[data-i="${i}"]`)?.classList.add('sel');
+  const n = noteAt(ch, i);
+  $('aq').textContent = book.chapters[ch].sentences[i].trim();
+  $('dots').innerHTML = COLORS.map(c => `<button class="dot${n?.color === c ? ' on' : ''}" style="--c:${c}" data-c="${c}" aria-label="畫重點"></button>`).join('');
+  $('acDel').classList.toggle('hidden', !n);
+  $('acNote').textContent = n?.text ? '編輯筆記' : '寫筆記';
+  $('actions').classList.remove('hidden');
+}
+function closeActions() { selected = -1; $('actions').classList.add('hidden'); document.querySelectorAll('.s.sel').forEach(e => e.classList.remove('sel')); }
+async function saveNote(i, patch) {
+  let n = noteAt(ch, i);
+  if (!n) { n = { id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()), bookId: book.id, ch, si: i, quote: book.chapters[ch].sentences[i].trim(), text: '', color: COLORS[0], created: Date.now() }; notes.push(n); }
+  Object.assign(n, patch, { updated: Date.now() }); await put('notes', n);
+}
+async function removeNote(i) { const n = noteAt(ch, i); if (!n) return; notes = notes.filter(x => x !== n); await del('notes', n.id); }
+
+function renderNotes() {
+  const mine = notes.filter(n => n.bookId === book.id).sort((a, b) => a.ch - b.ch || a.si - b.si);
+  if (!mine.length) { $('notes').innerHTML = '<p class="mute">還沒有筆記。在閱讀頁點一下任何一句，就能畫重點或寫筆記。</p>'; return; }
+  let html = '', last = -1;
+  for (const n of mine) {
+    if (n.ch !== last) { html += `<h3 style="color:var(--kw);margin:18px 0 8px">${esc(book.chapters[n.ch]?.title || '')}</h3>`; last = n.ch; }
+    html += `<div class="card" style="border-inline-start:6px solid ${n.color};cursor:pointer" data-go="${n.ch}:${n.si}" role="button" tabindex="0">
+      <div class="mute">「${esc(n.quote)}」</div>${n.text ? `<div style="margin-top:6px">${esc(n.text)}</div>` : ''}</div>`;
+  }
+  $('notes').innerHTML = html;
+}
+
+/* ---------- AI (Claude via sample) ---------- */
+let samplePromise = window.claude?.use ? window.claude.use('sample') : Promise.resolve(null);
+const working = new Set(); let batch = false, stopBatch = false;
+const SYS = `你是協助 ADHD 讀者的閱讀助理，請用繁體中文（台灣用語）回答。若原文是其他語言，總結與重點用繁體中文，關鍵詞保留原文。
+只回傳 JSON，格式：{"one_line":"一句話總結本章，30字內","key_points":["3到5個重點，每點一句，具體好記"],"keywords":["5到10個關鍵詞，必須是原文中逐字出現的詞或短語"]}`;
+async function analyze(c) {
+  const sample = await samplePromise; if (!sample) throw { code: 'not_granted' };
+  const text = book.chapters[c].sentences.join(''), LIM = 30000, parts = [];
+  for (let i = 0; i < text.length; i += LIM) parts.push(text.slice(i, i + LIM));
+  const ask = body => sample.json(`${SYS}\n\n書名：${book.title}\n章節：${book.chapters[c].title}\n\n${body}`, { modelTier: 'default' });
+  let r;
+  if (parts.length === 1) r = await ask(`<chapter>\n${parts[0]}\n</chapter>`);
+  else {
+    const partial = []; for (let i = 0; i < parts.length; i++) partial.push(await ask(`（第 ${i + 1}/${parts.length} 部分）\n<chapter>\n${parts[i]}\n</chapter>`));
+    r = await ask(`以下是同一章各部分的分析結果，請合併成整章的結果，關鍵詞只能從這些結果中挑選：\n${JSON.stringify(partial)}`);
+  }
+  const arr = v => Array.isArray(v) ? v.map(x => String(x).trim()).filter(Boolean) : [];
+  const ins = { id: `${book.id}:${c}`, bookId: book.id, ch: c, oneLine: String(r?.one_line || '').trim(), keyPoints: arr(r?.key_points).slice(0, 6), keywords: [...new Set(arr(r?.keywords).filter(k => text.includes(k)))] };
+  insights[ins.id] = ins; await put('insights', ins); return ins;
+}
+async function runOne(c) {
+  working.add(c); renderAdhd();
+  try { await analyze(c); return true; }
+  catch (e) {
+    if (e?.code === 'not_granted') $('aNoAi').classList.remove('hidden');
+    else toast(`${book.chapters[c].title}：${e?.code === 'rate_limited' ? '使用次數暫時達上限，請稍後再試' : '整理失敗，請再試一次'}`);
+    return false;
+  } finally { working.delete(c); renderAdhd(); }
+}
+function renderAdhd() {
+  if (view !== 'adhd') return;
+  const done = book.chapters.filter((_, i) => insights[`${book.id}:${i}`]).length, total = book.chapters.length;
+  $('adone').textContent = `已整理 ${done} / ${total} 章`; $('abar').style.width = (done / total * 100) + '%';
+  $('aAll').textContent = batch ? '停止' : done ? '整理其餘章節' : '整理全書';
+  $('aAll').disabled = !batch && done === total;
+  $('cards').innerHTML = book.chapters.map((c, i) => {
+    const ins = insights[`${book.id}:${i}`], w = working.has(i);
+    return `<div class="card"><div class="row"><h3>${esc(c.title)}</h3>
+      ${w ? '<span class="spin" aria-label="整理中"></span>' : `<button class="btn alt" data-ai="${i}"${batch ? ' disabled' : ''}>${ins ? '重新整理' : '整理這章'}</button>`}</div>
+      ${ins ? `${ins.oneLine ? `<div class="one">${esc(ins.oneLine)}</div>` : ''}<ol class="pts">${ins.keyPoints.map(p => `<li>${esc(p)}</li>`).join('')}</ol>
+      ${ins.keywords.length ? `<div class="chips">${ins.keywords.map(k => `<span>${esc(k)}</span>`).join('')}</div>` : ''}` : w ? '' : '<p class="mute" style="margin:6px 0 0">尚未整理</p>'}</div>`;
+  }).join('');
+}
+
+/* ---------- PDF ---------- */
+async function exportPdf() {
+  const has = book.chapters.some((_, i) => insights[`${book.id}:${i}`]) || notes.some(n => n.bookId === book.id);
+  if (!has) { toast('還沒有重點或筆記，請先整理重點'); return; }
+  if (!window.html2canvas || !window.jspdf) { toast('PDF 元件載入失敗，請重新整理頁面'); return; }
+  const btn = $('aPdf'); btn.disabled = true; btn.textContent = '產生中…';
+  const stage = $('pdfstage');
+  try {
+    const blocks = [`<div class="blk" style="padding-top:56px"><div style="font-size:30px;font-weight:700">${esc(book.title)}</div><div style="color:#5b6b68;margin:4px 0 12px">${esc(book.author)}｜ADHD 重點整理</div><div style="height:3px;background:#0b4f4a;margin-bottom:8px"></div></div>`];
+    book.chapters.forEach((c, i) => {
+      const ins = insights[`${book.id}:${i}`], ns = notes.filter(n => n.bookId === book.id && n.ch === i).sort((a, b) => a.si - b.si);
+      if (!ins && !ns.length) return;
+      let h = `<div class="blk" style="padding-top:18px;padding-bottom:6px"><div style="font-size:20px;font-weight:700;color:#0b4f4a;margin-bottom:8px">${esc(c.title)}</div>`;
+      if (ins?.oneLine) h += `<div style="background:#e8f3f1;border-radius:8px;padding:8px 12px;font-weight:700;margin-bottom:8px">${esc(ins.oneLine)}</div>`;
+      if (ins) h += ins.keyPoints.map((p, k) => `<div style="display:flex;gap:10px;margin-bottom:6px;font-size:15px;line-height:1.6"><b style="color:#ff6f59;flex:none">${k + 1}.</b><span>${esc(p)}</span></div>`).join('');
+      if (ins?.keywords.length) h += `<div style="margin:6px 0">${ins.keywords.map(k => `<span style="display:inline-block;border:1px solid #0b6b62;color:#0b6b62;border-radius:999px;padding:1px 10px;font-size:12px;margin:0 6px 6px 0">${esc(k)}</span>`).join('')}</div>`;
+      if (ns.length) h += `<div style="font-weight:700;margin:10px 0 4px;font-size:15px">我的筆記</div>` + ns.map(n => `<div style="border-left:4px solid ${n.color};padding-left:10px;margin:6px 0;font-size:13px;line-height:1.6"><div style="color:#5b6b68">「${esc(n.quote)}」</div>${n.text ? `<div>${esc(n.text)}</div>` : ''}</div>`).join('');
+      blocks.push(h + '</div>');
+    });
+    stage.innerHTML = blocks.join('');
+    const { jsPDF } = window.jspdf, pdf = new jsPDF({ unit: 'pt', format: 'a4' });
+    const pw = pdf.internal.pageSize.getWidth(), ph = pdf.internal.pageSize.getHeight(), margin = 36;
+    let y = margin, first = true;
+    for (const el of stage.children) {
+      const cv = await html2canvas(el, { scale: 2, backgroundColor: '#ffffff', logging: false });
+      const h = cv.height * pw / cv.width;
+      if (h <= ph - 2 * margin) {
+        if (y + h > ph - margin && !first) { pdf.addPage(); y = margin; }
+        pdf.addImage(cv.toDataURL('image/jpeg', 0.92), 'JPEG', 0, y, pw, h); y += h;
+      } else {
+        const sliceH = Math.floor((ph - 2 * margin) * cv.width / pw);
+        for (let sy = 0; sy < cv.height; sy += sliceH) {
+          if (!first || sy) { pdf.addPage(); y = margin; }
+          const part = document.createElement('canvas'); part.width = cv.width; part.height = Math.min(sliceH, cv.height - sy);
+          part.getContext('2d').drawImage(cv, 0, -sy);
+          const hh = part.height * pw / cv.width; pdf.addImage(part.toDataURL('image/jpeg', 0.92), 'JPEG', 0, y, pw, hh); y += hh;
+        }
+      }
+      first = false;
+    }
+    const blob = pdf.output('blob'), name = `${book.title.replace(/[\\/:*?"<>|]/g, '_')}-重點整理.pdf`;
+    const dl = window.claude?.use ? await window.claude.use('downloads') : null;
+    if (!dl) { toast('這裡無法下載檔案，請從你自己的 Claude 帳號打開這個頁面'); return; }
+    await dl.save({ filename: name, data: blob });
+    toast('PDF 已產生');
+  } catch (e) { if (e?.code !== 'declined' && e?.name !== 'AbortError') toast('PDF 匯出失敗：' + (e?.message || e?.code || e)); }
+  finally { stage.innerHTML = ''; btn.disabled = false; btn.textContent = '匯出 PDF'; }
+}
+
+/* ---------- events ---------- */
+$('file').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  $('importing').classList.remove('hidden');
+  try {
+    const ext = (f.name.split('.').pop() || '').toLowerCase();
+    const p = ext === 'pdf' || f.type === 'application/pdf' ? await parsePdf(f)
+      : ext === 'txt' || f.type === 'text/plain' ? await parseTxt(f)
+      : ext === 'epub' || f.type === 'application/epub+zip' ? await parseEpub(f)
+      : (() => { throw new Error('目前支援 EPUB、PDF 和 TXT 檔'); })();
+    const b = { id: 'b' + Date.now(), ...p, added: Date.now(), ch: 0, si: 0 };
+    await put('books', b); books.unshift(b); renderLib(); toast(`已加入《${b.title}》`);
+  } catch (err) { toast(err.message || '匯入失敗'); }
+  finally { $('importing').classList.add('hidden'); }
+};
+$('books').onclick = async e => {
+  const d = e.target.closest('[data-del]');
+  if (d) { e.stopPropagation(); const b = books.find(x => x.id === d.dataset.del);
+    if (await confirmBox('刪除書籍', `要刪除《${b.title}》以及它的筆記和重點嗎？`)) {
+      await del('books', b.id); books = books.filter(x => x !== b);
+      for (const n of notes.filter(n => n.bookId === b.id)) await del('notes', n.id); notes = notes.filter(n => n.bookId !== b.id);
+      for (const k of Object.keys(insights)) if (insights[k].bookId === b.id) { await del('insights', k); delete insights[k]; }
+      if (b.id === 'sample') { prefs.sampleRemoved = true; savePrefs(); }
+      renderLib();
+    } return; }
+  const card = e.target.closest('[data-id]'); if (card) openBook(card.dataset.id);
+};
+$('books').onkeydown = e => { if (e.key === 'Enter' && e.target.dataset.id) openBook(e.target.dataset.id); };
+$('back').onclick = () => { if (view === 'read') show('lib'); else show('read'); };
+$('bNotes').onclick = () => show(view === 'notes' ? 'read' : 'notes');
+$('bAdhd').onclick = () => show(view === 'adhd' ? 'read' : 'adhd');
+$('bFocus').onclick = () => {
+  const has = (insights[`${book.id}:${ch}`]?.keywords || []).length || notes.some(n => n.bookId === book.id && n.ch === ch);
+  if (!focus && !has) { toast('這一章還沒有關鍵字或重點，先到右上角星星「重點」頁整理'); return; }
+  focus = !focus; $('bFocus').classList.toggle('on', focus); player.pause(); renderText(true);
+};
+$('title').onclick = () => { if (view === 'read') openToc(); };
+const openToc = () => {
+  $('chlist').innerHTML = '<h3>章節目錄</h3>' + book.chapters.map((c, i) => `<button data-ch="${i}" class="${i === ch ? 'on' : ''}">${esc(c.title)}${insights[`${book.id}:${i}`] ? '<em>已整理</em>' : ''}</button>`).join('');
+  $('drawer').classList.remove('hidden');
+};
+$('drawer').onclick = e => { const b = e.target.closest('[data-ch]'); if (b) openChapter(+b.dataset.ch); if (b || e.target === $('drawer')) $('drawer').classList.add('hidden'); };
+$('text').onclick = e => { const s = e.target.closest('.s'); if (!s) return; const i = +s.dataset.i; if (player.playing) { player.jump(i); return; } player.idx = i; markCurrent(); saveProgress(); openActions(i); };
+$('acPlay').onclick = () => { const i = selected; closeActions(); player.idx = i; player.play(); };
+$('dots').onclick = async e => { const d = e.target.closest('[data-c]'); if (!d) return; const i = selected; await saveNote(i, { color: d.dataset.c }); renderText(false); openActions(i); };
+$('acDel').onclick = async () => { const i = selected; await removeNote(i); renderText(false); closeActions(); };
+$('acClose').onclick = closeActions;
+$('acNote').onclick = () => { const i = selected, n = noteAt(ch, i); $('nq').textContent = book.chapters[ch].sentences[i].trim(); $('nq').style.setProperty('--hl', n?.color || COLORS[0]); $('nText').value = n?.text || ''; $('dNote').dataset.i = i; $('dNote').showModal(); $('nText').focus(); };
+$('nCancel').onclick = () => $('dNote').close();
+$('fNote').onsubmit = async e => { e.preventDefault(); const i = +$('dNote').dataset.i; await saveNote(i, { text: $('nText').value.trim() }); $('dNote').close(); renderText(false); closeActions(); };
+$('notes').onclick = e => { const c = e.target.closest('[data-go]'); if (!c) return; const [a, b] = c.dataset.go.split(':').map(Number); ch = a; player.idx = b; focus = false; show('read'); };
+$('pPlay').onclick = () => { closeActions(); player.playing ? player.pause() : player.play(); };
+$('pPrev').onclick = () => player.jump(player.idx - 1);
+$('pNext').onclick = () => player.jump(player.idx + 1);
+$('pPrevC').onclick = () => { if (ch > 0) openChapter(ch - 1); };
+$('pNextC').onclick = () => { if (ch < book.chapters.length - 1) openChapter(ch + 1); };
+$('pRate').onchange = e => { prefs.rate = +e.target.value; savePrefs(); if (player.playing) player.speak(); };
+$('aAll').onclick = async () => {
+  if (batch) { stopBatch = true; return; }
+  batch = true; stopBatch = false; renderAdhd();
+  for (let i = 0; i < book.chapters.length; i++) { if (stopBatch || view !== 'adhd') break; if (insights[`${book.id}:${i}`]) continue; if (!(await runOne(i))) break; }
+  batch = false; renderAdhd();
+};
+$('cards').onclick = e => { const b = e.target.closest('[data-ai]'); if (b) runOne(+b.dataset.ai); };
+$('aPdf').onclick = exportPdf;
+$('bSet').onclick = () => { fillVoices(); $('sFont').value = prefs.font; $('sFontV').textContent = prefs.font; $('sKw').checked = prefs.kw; $('dSet').showModal(); };
+$('sVoice').onchange = e => { prefs.voice = e.target.value; savePrefs(); };
+$('sFont').oninput = e => { prefs.font = +e.target.value; $('sFontV').textContent = prefs.font; savePrefs(); if (view === 'read') renderText(false); };
+$('sKw').onchange = e => { prefs.kw = e.target.checked; savePrefs(); if (view === 'read') renderText(false); };
+$('sClose').onclick = () => $('dSet').close();
+document.addEventListener('keydown', e => {
+  if (view !== 'read' || e.target.closest('input,textarea,select,dialog')) return;
+  if (e.key === ' ') { e.preventDefault(); $('pPlay').click(); } else if (e.key === 'ArrowRight') player.jump(player.idx + 1); else if (e.key === 'ArrowLeft') player.jump(player.idx - 1);
+});
+
+/* ---------- boot ---------- */
+const start = async data => {
+  await load();
+  $('pRate').value = String(prefs.rate);
+  if (data?.bookId && books.find(b => b.id === data.bookId)) { openBook(data.bookId); if (data.view && data.view !== 'read') show(data.view); }
+  else show('lib');
+};
+hot?.snapshot?.(() => ({ view, bookId: book?.id || null }));
+if (hot?.ready) hot.ready(start); else start(hot?.data ?? {});
+}
+</script>
+</body>
+</html>
