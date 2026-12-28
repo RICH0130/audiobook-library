@@ -1,16 +1,11 @@
-import 'dart:io';
-
 import 'package:audiobook_library/services/epub_importer.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'fixtures/sample_epub.dart';
+
 void main() {
   test('imports chapters in spine order with TOC titles', () async {
-    final f = File('/tmp/test.epub');
-    if (!f.existsSync()) {
-      markTestSkipped('sample epub not available');
-      return;
-    }
-    final book = await EpubImporter.parse(f.readAsBytesSync());
+    final book = await EpubImporter.parse(sampleEpub);
     expect(book.title, '測試之書');
     expect(book.author, '王小明');
     expect(book.chapters.map((c) => c.title), ['第一章 開始', '第二章 專注']);

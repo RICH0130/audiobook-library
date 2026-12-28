@@ -94,13 +94,13 @@ class _AdhdScreenState extends State<AdhdScreen> {
   }
 
   Future<void> _export() async {
-    if (_insights.isEmpty) {
-      _snack('還沒有任何重點，請先產生重點');
-      return;
-    }
     setState(() => _exporting = true);
     try {
       final notes = await _db.notes(widget.book.id!);
+      if (!PdfExporter.hasContent(_insights, notes)) {
+        _snack('還沒有任何重點或筆記可以匯出');
+        return;
+      }
       final bytes = await PdfExporter.build(
         book: widget.book,
         chapters: widget.chapters,

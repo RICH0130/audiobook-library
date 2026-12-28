@@ -21,9 +21,13 @@ class TtsPlayer extends ChangeNotifier {
   void Function(int index)? onSentenceChanged;
 
   int _session = 0;
+  bool _disposed = false;
+
+  bool get _isIOS => !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
 
   TtsPlayer() {
     _tts.setProgressHandler((text, start, end, word) {
+      if (!isPlaying) return; // late event after pause/stop
       wordStart = start;
       wordEnd = end;
       notifyListeners();
@@ -39,11 +43,17 @@ class TtsPlayer extends ChangeNotifier {
     await _tts.setLanguage(language);
     await _tts.setSpeechRate(rate);
     await _tts.setPitch(pitch);
-    await _tts.setSharedInstance(true);
-    await _tts.setIosAudioCategory(
-      IosTextToSpeechAudioCategory.playback,
-      [IosTextToSpeechAudioCategoryOptions.duckOthers],
-    );
+    if (_isIOS) {
+      // The plugin deactivates the audio session after every utterance by
+      // default. We speak one sentence at a time, so that would let iOS
+      // suspend the app between sentences once the screen is locked.
+      await _tts.autoStopSharedSession(false);
+      await _tts.setIosAudioCategory(IosTextToSpeechAudioCategory.playback, const []);
+    }
+  }
+
+  Future<void> _setAudioActive(bool active) async {
+    if (_isIOS) await _tts.setSharedInstance(active);
   }
 
   Future<List<String>> availableLanguages() async {
@@ -62,13 +72,16 @@ class TtsPlayer extends ChangeNotifier {
 
   Future<void> play({int? from}) async {
     if (_sentences.isEmpty) return;
+    // Claim the session first so an older loop cannot speak another sentence.
+    final session = ++_session;
     if (from != null) {
       await _tts.stop();
+      if (session != _session) return;
       currentIndex = from;
     }
-    final session = ++_session;
     state = PlayerState.playing;
     notifyListeners();
+    await _setAudioActive(true);
 
     while (session == _session && currentIndex < _sentences.length) {
       wordStart = -1;
@@ -93,13 +106,16 @@ class TtsPlayer extends ChangeNotifier {
   }
 
   Future<void> pause() async {
-    _session++;
+    final session = ++_session;
     await _tts.stop();
     state = PlayerState.paused;
     wordStart = wordEnd = -1;
     notifyListeners();
+    if (session == _session) await _setAudioActive(false);
   }
 
+  /// Keeps the audio session active: this also runs between chapters, where
+  /// releasing it would end playback on a locked phone.
   Future<void> stop() async {
     _session++;
     await _tts.stop();
@@ -111,11 +127,13 @@ class TtsPlayer extends ChangeNotifier {
   Future<void> toggle() => isPlaying ? pause() : play();
 
   Future<void> skip(int delta) async {
+    if (_sentences.isEmpty) return;
     final next = (currentIndex + delta).clamp(0, _sentences.length - 1);
     if (isPlaying) {
       await play(from: next);
     } else {
       currentIndex = next;
+      onSentenceChanged?.call(next);
       notifyListeners();
     }
   }
@@ -125,14 +143,21 @@ class TtsPlayer extends ChangeNotifier {
       await play(from: index);
     } else {
       currentIndex = index;
+      onSentenceChanged?.call(index);
       notifyListeners();
     }
   }
 
   @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
+
+  @override
   void dispose() {
     _session++;
-    _tts.stop();
+    _disposed = true;
+    _tts.stop().then((_) => _setAudioActive(false));
     super.dispose();
   }
 }

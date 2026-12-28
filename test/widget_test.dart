@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:audiobook_library/models/models.dart';
@@ -39,33 +40,45 @@ void main() {
     });
   });
 
-  test('PDF export renders Chinese with a TTF font', () async {
-    final fontFile = File('/tmp/fonttest/f.ttf');
-    if (!fontFile.existsSync()) {
-      markTestSkipped('font not available');
-      return;
-    }
-    final font = pw.Font.ttf(fontFile.readAsBytesSync().buffer.asByteData());
-    final bytes = await PdfExporter.build(
-      book: Book(id: 1, title: '測試書', author: '作者', chapterCount: 1),
-      chapters: [
-        Chapter(bookId: 1, index: 0, title: '第一章', sentences: ['今天天氣很好。'])
-      ],
-      insights: {
-        0: ChapterInsight(
-          bookId: 1,
-          chapterIndex: 0,
-          keywords: ['天氣'],
-          keyPoints: ['重點一：天氣很好', '重點二：出門走走'],
-          oneLine: '一句話總結',
-        ),
-      },
-      notes: [
-        Note(bookId: 1, chapterIndex: 0, sentenceIndex: 0, quote: '今天天氣很好。', text: '我的想法'),
-      ],
-      font: font,
+  group('PDF export', () {
+    pw.Font font(String weight) => pw.Font.ttf(
+        File('test/fixtures/NotoSansTC_$weight.subset.ttf').readAsBytesSync().buffer.asByteData());
+    final book = Book(id: 1, title: '測試書', author: '作者', chapterCount: 1);
+    final chapters = [
+      Chapter(bookId: 1, index: 0, title: '第一章', sentences: ['今天天氣很好。'])
+    ];
+    final insight = ChapterInsight(
+      bookId: 1,
+      chapterIndex: 0,
+      keywords: ['天氣'],
+      keyPoints: ['重點一：天氣很好', '重點二：出門走走'],
+      oneLine: '一句話總結',
     );
-    File('/tmp/fonttest/out.pdf').writeAsBytesSync(bytes);
-    expect(bytes.length, greaterThan(1000));
+    final note = Note(
+        bookId: 1, chapterIndex: 0, sentenceIndex: 0, quote: '今天天氣很好。', text: '我的想法');
+
+    Future<String> render(Map<int, ChapterInsight> insights, List<Note> notes) async =>
+        latin1.decode(await PdfExporter.build(
+          book: book,
+          chapters: chapters,
+          insights: insights,
+          notes: notes,
+          fonts: (regular: font('400Regular'), bold: font('700Bold')),
+        ));
+
+    test('embeds readable Regular and Bold weights, not Thin', () async {
+      final pdf = await render({0: insight}, [note]);
+      expect(pdf, contains('NotoSansTC-Regular'));
+      expect(pdf, contains('NotoSansTC-Bold'));
+      expect(pdf, isNot(contains('Thin')));
+    });
+
+    test('works with notes only', () async {
+      expect(PdfExporter.hasContent({}, [note]), isTrue);
+      expect(PdfExporter.hasContent({}, []), isFalse);
+      final withNote = await render({}, [note]);
+      final empty = await render({}, []);
+      expect(withNote.length, greaterThan(empty.length));
+    });
   });
 }

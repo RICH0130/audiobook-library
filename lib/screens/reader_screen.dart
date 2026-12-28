@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
@@ -35,6 +36,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
   bool _focusMode = false; // ADHD quick read: only key sentences
   bool _autoFollow = true;
   int _lastFollowed = -1;
+  bool _userScrolling = false;
 
   Chapter get _chapter => _chapters[_chapterIndex];
 
@@ -98,6 +100,18 @@ class _ReaderScreenState extends State<ReaderScreen> {
         _scroll.scrollTo(
             index: vi, alignment: 0.25, duration: const Duration(milliseconds: 350));
       }
+    }
+  }
+
+  /// Remembers the first sentence on screen when reading without audio.
+  void _saveVisibleProgress() {
+    if (!mounted) return;
+    final onScreen = _positions.itemPositions.value.where((p) => p.itemTrailingEdge > 0);
+    if (onScreen.isEmpty) return;
+    final top = onScreen.map((p) => p.index).reduce((a, b) => a < b ? a : b);
+    final visible = _visibleSentences;
+    if (top < visible.length) {
+      _db.saveProgress(widget.book.id!, _chapterIndex, visible[top]);
     }
   }
 
@@ -369,12 +383,24 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   style: TextStyle(color: scheme.onTertiaryContainer)),
             ),
           Expanded(
-            child: NotificationListener<UserScrollNotification>(
+            child: NotificationListener<ScrollNotification>(
               onNotification: (n) {
-                // Pause auto-follow briefly when the reader scrolls by hand.
-                if (_player.isPlaying && n.metrics.axis == Axis.vertical) {
-                  _autoFollow = false;
-                  Future.delayed(const Duration(seconds: 6), () => _autoFollow = true);
+                if (n is UserScrollNotification) {
+                  if (n.direction != ScrollDirection.idle) _userScrolling = true;
+                  // Pause auto-follow briefly when the reader scrolls by hand.
+                  if (_player.isPlaying && n.metrics.axis == Axis.vertical) {
+                    _autoFollow = false;
+                    Future.delayed(const Duration(seconds: 6), () => _autoFollow = true);
+                  }
+                } else if (n is ScrollEndNotification && _userScrolling) {
+                  // Ignore programmatic scrolling, which is not reading.
+                  _userScrolling = false;
+                  if (!_player.isPlaying) {
+                    // Item positions are only updated after the next frame.
+                    WidgetsBinding.instance
+                      ..addPostFrameCallback((_) => _saveVisibleProgress())
+                      ..scheduleFrame();
+                  }
                 }
                 return false;
               },

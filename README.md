@@ -13,32 +13,35 @@
 | 筆記 | 依章節整理所有重點與筆記，點一下跳回原文；左滑刪除 |
 | AI 關鍵字 | Claude 從每章挑出 5 到 10 個關鍵詞，在內文中以粗體顏色標示 |
 | ADHD 重點模式 | 每章一句話總結 + 3 到 5 個重點卡片；閱讀頁的閃電按鈕可切換「只看重點句」快讀 |
-| PDF 匯出 | 重點、關鍵字、你的筆記一起輸出成 PDF，透過系統分享存檔或傳送 |
-| 進度保存 | 自動記住每本書讀到第幾章第幾句 |
+| PDF 匯出 | 重點、關鍵字、你的筆記一起輸出成 PDF（只有筆記也能匯出），透過系統分享存檔或傳送 |
+| 進度保存 | 自動記住每本書讀到第幾章第幾句（朗讀、點選句子、手動捲動都會記） |
 
-所有資料（書、筆記、AI 重點）只存在手機上的 SQLite。資料表已預留 `uid` / `updated_at` 欄位，供第二階段雲端同步與分享使用。
+所有資料（書、筆記、AI 重點）只存在手機上的 SQLite。筆記已有 `uid` / `updated_at` 欄位，書籍有 `uid`；第二階段同步前需補齊其餘欄位。
 
 ## 開始使用
 
 ```bash
 flutter pub get
 flutter run            # 接上手機或開模擬器
-flutter test           # 單元測試（文字切句、HTML 轉文字、PDF 產生）
+flutter test           # 單元與畫面測試
+flutter test integration_test -d <裝置>   # 在模擬器或手機上測試真實語音、鑰匙圈、資料庫與 PDF
 ```
+
+每次 push 會由 GitHub Actions 跑完所有測試、編譯 iPhone 版，並在 iOS 模擬器執行整合測試（見 `.github/workflows/ci.yml`）。
 
 需求：Flutter 3.50 以上。iOS 需在 Xcode 設定簽章；Android minSdk 依 Flutter 預設。
 
 ### AI 重點設定
 
 1. 到 [console.anthropic.com](https://console.anthropic.com) 申請 API 金鑰
-2. App 內「設定」頁貼上金鑰（只存在手機上）
+2. App 內「設定」頁貼上金鑰（加密存在手機的鑰匙圈；產生重點時，章節內容會傳送給 Claude）
 3. 進入書本，點右上角星星圖示進入 ADHD 重點模式，按「整理全書」
 
 使用模型 `claude-opus-5-5`（effort `low`，結構化 JSON 輸出）。長章節會自動分段分析後合併。
 
 ### PDF 中文字型
 
-第一次匯出 PDF 時會下載 Noto Sans TC（約 12 MB，SIL Open Font License）並快取在 App 內，之後可離線匯出。
+第一次匯出 PDF 時會下載 Noto Sans TC 的 Regular 與 Bold（共約 14 MB，SIL Open Font License）並快取在 App 內，之後可離線匯出。
 
 ## 專案結構
 

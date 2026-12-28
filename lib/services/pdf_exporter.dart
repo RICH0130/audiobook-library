@@ -13,18 +13,20 @@ import '../models/models.dart';
 /// Builds the ADHD key-points PDF: one-line summary, key points, keywords and
 /// the reader's own notes for every chapter.
 class PdfExporter {
+  /// Highlights and notes are worth exporting even without AI key points.
+  static bool hasContent(Map<int, ChapterInsight> insights, List<Note> notes) =>
+      insights.isNotEmpty || notes.isNotEmpty;
+
   static Future<Uint8List> build({
     required Book book,
     required List<Chapter> chapters,
     required Map<int, ChapterInsight> insights,
     required List<Note> notes,
     bool includeNotes = true,
-    pw.Font? font,
+    ({pw.Font regular, pw.Font bold})? fonts,
   }) async {
-    final regular = font ?? await loadChineseFont();
-    final bold = regular;
-
-    final theme = pw.ThemeData.withFont(base: regular, bold: bold);
+    final f = fonts ?? await loadChineseFonts();
+    final theme = pw.ThemeData.withFont(base: f.regular, bold: f.bold);
     const accent = PdfColor.fromInt(0xFF5B4BDB);
     final doc = pw.Document(title: '${book.title}｜重點整理', author: book.author);
 
@@ -157,17 +159,30 @@ class PdfExporter {
     return doc.save();
   }
 
-  static const _fontUrl =
-      'https://raw.githubusercontent.com/google/fonts/main/ofl/notosanstc/NotoSansTC%5Bwght%5D.ttf';
+  // Static Regular/Bold files: the variable Noto Sans TC renders at its
+  // default weight (Thin) because the pdf package cannot pick an axis value.
+  static const _fontBase = 'https://raw.githubusercontent.com/expo/google-fonts/'
+      '2b452f47b1d4766654eb45ff90c0e89960f0f039/font-packages/noto-sans-tc';
 
-  /// Noto Sans TC (~12 MB) is downloaded once on first export and cached in
+  /// Noto Sans TC (~14 MB) is downloaded once on first export and cached in
   /// the app's support folder, so the app download stays small.
-  static Future<pw.Font> loadChineseFont() async {
+  static Future<({pw.Font regular, pw.Font bold})> loadChineseFonts() async {
     final dir = await getApplicationSupportDirectory();
-    final file = File(p.join(dir.path, 'NotoSansTC.ttf'));
-    if (!await file.exists() || await file.length() < 1000000) {
-      final res = await http.get(Uri.parse(_fontUrl));
-      if (res.statusCode != 200) {
+    final regular = await _font(dir, '400Regular', 7109460);
+    final bold = await _font(dir, '700Bold', 7104212);
+    final old = File(p.join(dir.path, 'NotoSansTC.ttf')); // Thin, from 1.0.0
+    if (await old.exists()) await old.delete();
+    return (regular: regular, bold: bold);
+  }
+
+  static Future<pw.Font> _font(Directory dir, String weight, int size) async {
+    final name = 'NotoSansTC_$weight.ttf';
+    final file = File(p.join(dir.path, name));
+    if (!await file.exists() || await file.length() != size) {
+      final res = await http
+          .get(Uri.parse('$_fontBase/$weight/$name'))
+          .timeout(const Duration(minutes: 2));
+      if (res.statusCode != 200 || res.bodyBytes.length != size) {
         throw Exception('無法下載中文字型（${res.statusCode}）');
       }
       await file.writeAsBytes(res.bodyBytes, flush: true);

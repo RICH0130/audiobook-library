@@ -77,7 +77,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Text('AI 重點（Claude）', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 4),
           const Text(
-            '關鍵字和 ADHD 重點由 Claude 產生，需要你自己的 API 金鑰（到 console.anthropic.com 申請）。金鑰只存在這支手機上。',
+            '關鍵字和 ADHD 重點由 Claude 產生，需要你自己的 API 金鑰（到 console.anthropic.com 申請）。金鑰加密存在這支手機上；產生重點時，章節內容會傳送給 Claude。',
             style: TextStyle(fontSize: 13),
           ),
           const SizedBox(height: 12),
@@ -101,10 +101,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
             alignment: Alignment.centerRight,
             child: FilledButton(
               onPressed: () async {
-                await s.setApiKey(_keyCtrl.text);
+                String message;
+                try {
+                  await s.setApiKey(_keyCtrl.text);
+                  message = s.hasApiKey ? '已儲存金鑰' : '已移除金鑰';
+                } catch (_) {
+                  message = '金鑰儲存失敗，請再試一次';
+                }
                 if (!context.mounted) return;
                 ScaffoldMessenger.of(context)
-                    .showSnackBar(const SnackBar(content: Text('已儲存金鑰')));
+                    .showSnackBar(SnackBar(content: Text(message)));
               },
               child: const Text('儲存'),
             ),
