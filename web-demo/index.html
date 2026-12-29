@@ -236,6 +236,11 @@ input[type=range]{width:100%;accent-color:var(--band)}
   </div>
   <select class="f" id="sVoice" aria-label="內建聲音" style="margin-top:8px"></select>
   <p class="mute" style="font-size:13px">iPhone 可以到「設定 → 輔助使用 → 朗讀內容 → 聲音 → 中文」下載「增強版」或「高品質」聲音，聽起來會自然很多，下載後重新打開這個頁面就能選。</p>
+  <details style="margin-top:12px"><summary>聽不到聲音？做個檢測</summary>
+    <p class="mute" style="font-size:14px">兩個都按按看，記下哪一個聽得到。</p>
+    <div class="row"><button class="btn alt" id="ckBeep">1. 播放提示音</button><span id="ckA" class="mute" style="font-size:13px" aria-live="polite"></span></div>
+    <div class="row" style="margin-top:8px"><button class="btn alt" id="ckSay">2. 播放語音</button><span id="ckB" class="mute" style="font-size:13px" aria-live="polite"></span></div>
+  </details>
   <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="vClose">完成</button></div>
 </div></dialog>
 
@@ -561,13 +566,38 @@ function openChapter(i, autoplay) {
 
 /* ---------- speech ---------- */
 const synth = window.speechSynthesis;
+/* Let page audio play as media (Safari 16.4+), so the silent switch does not mute it. */
+try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+/* Safari on iPhone can drop an utterance queued right after cancel(): cancel only while
+   an utterance is unfinished, and leave a gap before the next speak(). `live` keeps the utterance referenced. */
+let live = null, lastCancel = -1e9, sayTimer = 0;
+function hush() { clearTimeout(sayTimer); if (synth && live) { synth.cancel(); lastCancel = performance.now(); } live = null; }
+/* Speaks u; if it has not started after 3 s, tries once more, then calls onSilent. */
+function say(u, onSilent) {
+  hush(); live = u;
+  let began = false, tries = 0;
+  const start = u.onstart; u.onstart = e => { began = true; start?.(e); };
+  for (const k of ['onend', 'onerror']) { const f = u[k]; u[k] = e => { if (live === u) { live = null; clearTimeout(sayTimer); } f?.(e); }; }
+  const go = () => {
+    if (live !== u) return;
+    if (synth.paused) synth.resume();
+    synth.speak(u);
+    sayTimer = setTimeout(() => {
+      if (live !== u || began) return;
+      if (tries++) { hush(); onSilent?.(); return; }
+      synth.cancel(); lastCancel = performance.now(); sayTimer = setTimeout(go, 250);
+    }, 3000);
+  };
+  const wait = 250 - (performance.now() - lastCancel);
+  if (wait > 0) sayTimer = setTimeout(go, wait); else go();
+}
 /* Two engines: Claude voices (tts capability, when this view offers it) and the browser's own voice. */
 let tts = null;
 const CLAUDE_VOICES = [['buttery','溫潤'],['airy','輕柔'],['glassy','清亮'],['rounded','沉穩']];
 const PREVIEW = '你好，我是你的朗讀員。今天想一起讀哪一本書呢？';
 const engine = () => prefs.engine === 'claude' && tts ? 'claude' : 'browser';
 const player = {
-  idx: 0, playing: false, token: 0, queued: -1, paused: false, started: false,
+  idx: 0, playing: false, token: 0, queued: -1, paused: false,
   voice() { const vs = synth?.getVoices() || []; return vs.find(v => v.voiceURI === prefs.voice) || vs.find(v => /zh[-_]TW/i.test(v.lang)) || vs.find(v => /^zh/i.test(v.lang)) || null; },
   play() {
     if (engine() === 'claude') {
@@ -625,21 +655,18 @@ const player = {
     if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'zh-TW';
     u.rate = +prefs.rate;
     const lead = ss[this.idx].length - ss[this.idx].trimStart().length;
-    u.onstart = () => { this.started = true; };
     u.onboundary = e => { if (tok !== this.token || e.charIndex == null) return; const len = e.charLength || 1; markCurrent([e.charIndex + lead, e.charIndex + lead + len]); };
     u.onend = () => { if (tok !== this.token || !this.playing) return; this.idx++; this.speak(); };
     u.onerror = e => { if (tok !== this.token) return; if (e.error === 'interrupted' || e.error === 'canceled') return; this.playing = false; setIcon(); toast(e.error === 'not-allowed' ? '瀏覽器擋住了朗讀，請再按一次播放鍵' : '朗讀中斷：' + e.error); };
-    if (synth.speaking || synth.pending) synth.cancel();
-    synth.speak(u);
-    if (!this.started) setTimeout(() => { if (tok === this.token && this.playing && !this.started) noSound(); }, 3000);
+    say(u, () => { if (tok !== this.token) return; this.playing = false; setIcon(); noSound(); });
   },
   pause() {
     this.playing = false; this.token++;
     if (engine() === 'claude') { if (tts.active()) { this.paused = true; this.token--; tts.pause().catch(() => {}); } }
-    else synth?.cancel();
+    else hush();
     setIcon(); markCurrent();
   },
-  stop() { this.playing = false; this.paused = false; this.token++; if (tts?.active()) tts.stop().catch(() => {}); synth?.cancel(); setIcon(); if (book && view === 'read') markCurrent(); },
+  stop() { this.playing = false; this.paused = false; this.token++; if (tts?.active()) tts.stop().catch(() => {}); hush(); setIcon(); if (book && view === 'read') markCurrent(); },
   jump(i) {
     this.idx = Math.max(0, Math.min(i, book.chapters[ch].sentences.length - 1)); saveProgress();
     if (this.playing) { if (engine() === 'claude') this.claudeStart(); else this.speak(); }
@@ -679,9 +706,38 @@ async function preview(kind, id) {
   if (!synth) { toast('這個瀏覽器不支援內建語音'); return; }
   const u = new SpeechSynthesisUtterance(PREVIEW), v = player.voice();
   if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'zh-TW';
-  u.rate = +prefs.rate; let ok = false; u.onstart = () => ok = true;
-  synth.cancel(); synth.speak(u);
-  setTimeout(() => { if (!ok) noSound(); }, 3000);
+  u.rate = +prefs.rate;
+  say(u, noSound);
+}
+/* ---- sound check: tells "the phone is silent" apart from "speech is silent" ---- */
+function beepUrl() {
+  const sr = 22050, n = sr, b = new DataView(new ArrayBuffer(44 + n * 2));
+  const w = (o, t) => [...t].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0)));
+  w(0, 'RIFF'); b.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt '); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true);
+  b.setUint32(24, sr, true); b.setUint32(28, sr * 2, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true); w(36, 'data'); b.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) b.setInt16(44 + i * 2, Math.sin(i / sr * 2 * Math.PI * (i < n / 2 ? 523 : 659)) * 12000 * Math.min(1, i / 500, (n - i) / 500), true);
+  return URL.createObjectURL(new Blob([b.buffer], { type: 'audio/wav' }));
+}
+let beep = null;
+function checkBeep() {
+  player.stop();
+  $('ckA').textContent = '播放中…';
+  beep ??= new Audio(beepUrl()); beep.currentTime = 0;
+  beep.onended = () => { $('ckA').textContent = '網頁回報：提示音已播完'; };
+  beep.play().catch(e => { $('ckA').textContent = '網頁回報：提示音無法播放（' + e.name + '）'; });
+}
+function checkSpeech() {
+  player.stop();
+  const out = $('ckB');
+  if (!synth) { out.textContent = '網頁回報：這個瀏覽器沒有語音功能'; return; }
+  const vs = synth.getVoices(), v = player.voice();
+  const info = `（共 ${vs.length} 個聲音，中文 ${vs.filter(x => /^zh/i.test(x.lang)).length} 個，使用：${v ? v.name : '系統預設'}）`;
+  const u = new SpeechSynthesisUtterance(PREVIEW); u.lang = v ? v.lang : 'zh-TW'; if (v) u.voice = v;
+  out.textContent = '等待語音開始…' + info;
+  u.onstart = () => { out.textContent = '網頁回報：語音已開始' + info; };
+  u.onend = () => { out.textContent = '網頁回報：語音已唸完' + info; };
+  u.onerror = e => { if (e.error !== 'canceled' && e.error !== 'interrupted') out.textContent = '網頁回報：語音錯誤 ' + e.error + info; };
+  say(u, () => { out.textContent = '網頁回報：語音沒有開始' + info; });
 }
 
 /* ---------- notes ---------- */
@@ -895,7 +951,8 @@ $('aPdf').onclick = exportPdf;
 $('bSet').onclick = async () => { $('sKeyBox').classList.toggle('hidden', !!(await samplePromise)); $('sKey').value = prefs.apiKey || ''; $('sFont').value = prefs.font; $('sFontV').textContent = prefs.font; $('sKw').checked = prefs.kw; $('dSet').showModal(); };
 $('sVoice').onchange = e => { prefs.voice = e.target.value; prefs.engine = 'browser'; savePrefs(); renderVoices(); };
 $('pVoice').onclick = () => { renderVoices(); $('dVoice').showModal(); };
-$('vClose').onclick = () => { if (tts?.active()) tts.stop().catch(() => {}); synth?.cancel(); $('dVoice').close(); };
+$('ckBeep').onclick = checkBeep; $('ckSay').onclick = checkSpeech;
+$('vClose').onclick = () => { if (tts?.active()) tts.stop().catch(() => {}); hush(); $('dVoice').close(); };
 $('dVoice').onclick = e => {
   const t = e.target.closest('[data-try]'); if (t) { preview(t.dataset.try === 'browser' ? 'browser' : 'claude', t.dataset.try); return; }
   const p = e.target.closest('[data-cv]'); if (!p) return;
