@@ -105,6 +105,11 @@ main{max-width:980px;margin:0 auto;padding:16px}
 .nq{font-size:14px;color:var(--mute);border-inline-start:4px solid var(--hl);padding-inline-start:10px;margin:6px 0}
 dialog{border:0;border-radius:16px;padding:0;width:min(520px,92vw);background:var(--bg);color:var(--ink)}
 dialog::backdrop{background:rgb(0 0 0/.45)}
+.vrow{display:flex;gap:8px;align-items:center;border:2px solid var(--line);border-radius:12px;padding:6px;margin-bottom:8px}
+.vrow.on{border-color:var(--kw);background:var(--soft)}
+.vpick{flex:1;background:none;border:0;text-align:start;padding:6px 8px;min-height:44px}
+.vpick b{display:block}.vpick small{color:var(--mute)}
+#dVoice{max-height:90vh}
 dialog .in{padding:18px}
 dialog h3{margin:0 0 10px}
 textarea,select.f{width:100%;border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--card);font-size:16px}
@@ -188,6 +193,7 @@ input[type=range]{width:100%;accent-color:var(--band)}
   <button class="play" id="pPlay" aria-label="播放"><svg viewBox="0 0 24 24" id="pIcon"><path d="M7 4l13 8-13 8z"/></svg></button>
   <button class="ib" id="pNext" aria-label="下一句"><svg viewBox="0 0 24 24"><path d="M13 17l5-5-5-5M6 17l5-5-5-5"/></svg></button>
   <button class="ib" id="pNextC" aria-label="下一章"><svg viewBox="0 0 24 24"><path d="M5 4l10 8-10 8zM19 5v14"/></svg></button>
+  <button class="ib" id="pVoice" aria-label="選擇聲音" title="聲音"><svg viewBox="0 0 24 24"><path d="M12 3a3 3 0 00-3 3v6a3 3 0 006 0V6a3 3 0 00-3-3z"/><path d="M19 11a7 7 0 01-14 0M12 18v3"/></svg></button>
   <select class="rate" id="pRate" aria-label="語速">
     <option value="0.8">0.8x</option><option value="1" selected>1.0x</option><option value="1.2">1.2x</option><option value="1.4">1.4x</option><option value="1.7">1.7x</option><option value="2">2.0x</option>
   </select>
@@ -207,12 +213,25 @@ input[type=range]{width:100%;accent-color:var(--band)}
 
 <dialog id="dSet"><div class="in">
   <h3>設定</h3>
-  <label class="f" for="sVoice">朗讀聲音</label>
-  <select class="f" id="sVoice"></select>
   <label class="f" for="sFont">字體大小 <span id="sFontV"></span></label>
   <input type="range" id="sFont" min="15" max="28" step="1">
   <label class="f" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="sKw" style="width:22px;height:22px"> 在內文標示關鍵字</label>
   <div class="row" style="justify-content:flex-end;margin-top:16px"><button class="btn" id="sClose">完成</button></div>
+</div></dialog>
+
+<dialog id="dVoice"><div class="in">
+  <h3>選擇朗讀聲音</h3>
+  <p class="mute" style="margin:0 0 12px">按「試聽」聽聽看，再點聲音名稱選用。</p>
+  <div id="vClaude"><div id="cvoices"></div>
+    <p class="mute" style="font-size:13px;margin:6px 0 14px">Claude 語音由你的 Claude 帳號提供，不另外收費，但有使用量上限；朗讀時會把書的文字傳給 Claude 轉成語音。</p></div>
+  <p id="vNoClaude" class="mute hidden" style="font-size:14px">目前這個畫面無法使用 Claude 語音（例如在 iPhone 的 Claude App 裡），只能用手機內建語音。</p>
+  <div class="vrow" id="bvrow">
+    <button class="vpick" data-cv="browser"><b>手機內建語音</b><small>免費、可離線</small></button>
+    <button class="btn alt" data-try="browser">試聽</button>
+  </div>
+  <select class="f" id="sVoice" aria-label="內建聲音" style="margin-top:8px"></select>
+  <p class="mute" style="font-size:13px">iPhone 可以到「設定 → 輔助使用 → 朗讀內容 → 聲音 → 中文」下載「增強版」或「高品質」聲音，聽起來會自然很多，下載後重新打開這個頁面就能選。</p>
+  <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="vClose">完成</button></div>
 </div></dialog>
 
 <dialog id="dConfirm"><div class="in">
@@ -537,43 +556,128 @@ function openChapter(i, autoplay) {
 
 /* ---------- speech ---------- */
 const synth = window.speechSynthesis;
+/* Two engines: Claude voices (tts capability, when this view offers it) and the browser's own voice. */
+let tts = null;
+const CLAUDE_VOICES = [['buttery','溫潤'],['airy','輕柔'],['glassy','清亮'],['rounded','沉穩']];
+const PREVIEW = '你好，我是你的朗讀員。今天想一起讀哪一本書呢？';
+const engine = () => prefs.engine === 'claude' && tts ? 'claude' : 'browser';
 const player = {
-  idx: 0, playing: false, token: 0,
+  idx: 0, playing: false, token: 0, queued: -1, paused: false, started: false,
   voice() { const vs = synth?.getVoices() || []; return vs.find(v => v.voiceURI === prefs.voice) || vs.find(v => /zh[-_]TW/i.test(v.lang)) || vs.find(v => /^zh/i.test(v.lang)) || null; },
   play() {
-    if (!synth) { toast('這個瀏覽器不支援語音朗讀'); return; }
+    if (engine() === 'claude') {
+      this.playing = true; setIcon();
+      if (this.paused) { this.paused = false; tts.resume().catch(e => this.fail(e)); return; }
+      this.claudeStart(); return;
+    }
+    if (!synth) { toast('這個瀏覽器不支援內建語音，請在「聲音」裡改用 Claude 語音'); return; }
     this.playing = true; setIcon(); this.speak();
   },
+  /* ---- Claude engine: hand over sentences as lines; onLine tells which one is heard ---- */
+  batch(from, n) {
+    const ss = book.chapters[ch].sentences, vis = visibleSet(), lines = [];
+    let i = from;
+    for (; i < ss.length && lines.length < n; i++) { if (vis && !vis.has(i)) continue; const t = ss[i].trim(); if (t) lines.push({ text: t, id: `${ch}:${i}` }); }
+    this.queued = i; return lines;
+  },
+  claudeStart() {
+    const lines = this.batch(this.idx, 30);
+    if (!lines.length) { this.chapterDone(); return; }
+    const tok = ++this.token;
+    tts.speak(lines, { voice: prefs.cvoice || 'buttery', rate: +prefs.rate, language: 'zh-TW' })
+      .then(() => { if (tok === this.token && this.playing) this.chapterDoneIfEnd(); })
+      .catch(e => { if (tok === this.token) this.fail(e); });
+  },
+  onLine(id) {
+    const [c, i] = String(id || '').split(':').map(Number);
+    if (c !== ch || isNaN(i)) return;
+    this.idx = i; markCurrent(); scrollToCur(); saveProgress();
+    const ss = book.chapters[ch].sentences;
+    if (this.playing && this.queued < ss.length && this.queued - i < 12) {
+      const tok = this.token, lines = this.batch(this.queued, 30);
+      if (lines.length) tts.add(lines, { voice: prefs.cvoice || 'buttery', rate: +prefs.rate, language: 'zh-TW' })
+        .then(() => { if (tok === this.token && this.playing) this.chapterDoneIfEnd(); }).catch(() => {});
+    }
+  },
+  chapterDoneIfEnd() { if (this.queued >= book.chapters[ch].sentences.length && !tts.active()) this.chapterDone(); },
+  chapterDone() { this.playing = false; setIcon(); if (ch < book.chapters.length - 1) openChapter(ch + 1, true); },
+  fail(e) {
+    this.playing = false; this.paused = false; setIcon();
+    const c = e?.code, r = e?.reason;
+    if (c === 'stopped' && (r === 'replaced' || r === 'stopped')) return;
+    if (c === 'stopped' && r === 'viewer_stopped') return;
+    if (c === 'not_granted' || c === 'unavailable') { toast('這裡無法使用 Claude 語音，已改回手機內建語音'); prefs.engine = 'browser'; savePrefs(); return; }
+    toast(c === 'rate_limited' ? 'Claude 語音使用量暫時達上限，請稍後再試或改用內建語音' : c === 'no_gesture' ? '請再按一次播放鍵' : '朗讀中斷，請再按一次播放鍵');
+  },
+  /* ---- browser engine: one utterance per sentence ---- */
   speak() {
     const ss = book.chapters[ch].sentences, vis = visibleSet();
     while (vis && this.idx < ss.length && !vis.has(this.idx)) this.idx++;
-    if (this.idx >= ss.length) {
-      this.playing = false; setIcon();
-      if (ch < book.chapters.length - 1) openChapter(ch + 1, true);
-      return;
-    }
+    if (this.idx >= ss.length) { this.chapterDone(); return; }
     const tok = ++this.token, text = ss[this.idx].trim();
     markCurrent(); scrollToCur(); saveProgress();
     const u = new SpeechSynthesisUtterance(text), v = this.voice();
     if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'zh-TW';
     u.rate = +prefs.rate;
     const lead = ss[this.idx].length - ss[this.idx].trimStart().length;
+    u.onstart = () => { this.started = true; };
     u.onboundary = e => { if (tok !== this.token || e.charIndex == null) return; const len = e.charLength || 1; markCurrent([e.charIndex + lead, e.charIndex + lead + len]); };
     u.onend = () => { if (tok !== this.token || !this.playing) return; this.idx++; this.speak(); };
-    u.onerror = e => { if (tok !== this.token) return; if (e.error === 'interrupted' || e.error === 'canceled') return; this.playing = false; setIcon(); toast('朗讀中斷：' + e.error); };
-    synth.cancel(); synth.speak(u);
+    u.onerror = e => { if (tok !== this.token) return; if (e.error === 'interrupted' || e.error === 'canceled') return; this.playing = false; setIcon(); toast(e.error === 'not-allowed' ? '瀏覽器擋住了朗讀，請再按一次播放鍵' : '朗讀中斷：' + e.error); };
+    if (synth.speaking || synth.pending) synth.cancel();
+    synth.speak(u);
+    if (!this.started) setTimeout(() => { if (tok === this.token && this.playing && !this.started) noSound(); }, 3000);
   },
-  pause() { this.playing = false; this.token++; synth?.cancel(); setIcon(); markCurrent(); },
-  stop() { this.pause(); },
-  jump(i) { this.idx = Math.max(0, Math.min(i, book.chapters[ch].sentences.length - 1)); saveProgress(); if (this.playing) this.speak(); else { markCurrent(); scrollToCur(); } }
+  pause() {
+    this.playing = false; this.token++;
+    if (engine() === 'claude') { if (tts.active()) { this.paused = true; this.token--; tts.pause().catch(() => {}); } }
+    else synth?.cancel();
+    setIcon(); markCurrent();
+  },
+  stop() { this.playing = false; this.paused = false; this.token++; if (tts?.active()) tts.stop().catch(() => {}); synth?.cancel(); setIcon(); if (book && view === 'read') markCurrent(); },
+  jump(i) {
+    this.idx = Math.max(0, Math.min(i, book.chapters[ch].sentences.length - 1)); saveProgress();
+    if (this.playing) { if (engine() === 'claude') this.claudeStart(); else this.speak(); }
+    else { this.paused = false; if (tts?.active()) tts.stop().catch(() => {}); markCurrent(); scrollToCur(); }
+  }
 };
+function noSound() {
+  const vs = synth?.getVoices() || [];
+  toast(tts ? '手機內建語音沒有發出聲音。請按播放列的「聲音」改用 Claude 語音試試看'
+    : vs.length ? '聽不到聲音嗎？請確認 iPhone 側邊的靜音開關沒打開、音量已調大，或改用 Safari 開啟這個頁面'
+    : '這個瀏覽器沒有可用的朗讀聲音，請改用 Safari 或 Chrome 開啟這個頁面');
+}
 function setIcon() { $('pIcon').innerHTML = player.playing ? '<path d="M6 4h4v16H6zM14 4h4v16h-4z"/>' : '<path d="M7 4l13 8-13 8z"/>'; $('pPlay').setAttribute('aria-label', player.playing ? '暫停' : '播放'); }
 function fillVoices() {
   const vs = synth?.getVoices() || [], cur = player.voice();
   const zh = vs.filter(v => /^zh/i.test(v.lang)), other = vs.filter(v => !/^zh/i.test(v.lang));
-  $('sVoice').innerHTML = (zh.length ? zh : []).concat(other).map(v => `<option value="${esc(v.voiceURI)}"${cur && cur.voiceURI === v.voiceURI ? ' selected' : ''}>${esc(v.name)}（${esc(v.lang)}）</option>`).join('') || '<option>使用系統預設聲音</option>';
+  $('sVoice').innerHTML = zh.concat(other).map(v => `<option value="${esc(v.voiceURI)}"${cur && cur.voiceURI === v.voiceURI ? ' selected' : ''}>${esc(v.name)}（${esc(v.lang)}）</option>`).join('') || '<option value="">找不到內建聲音</option>';
 }
-if (synth) synth.onvoiceschanged = fillVoices;
+if (synth) synth.onvoiceschanged = () => { if ($('dVoice').open) renderVoices(); };
+function renderVoices() {
+  const eng = engine();
+  $('vClaude').classList.toggle('hidden', !tts);
+  $('vNoClaude').classList.toggle('hidden', !!tts);
+  $('cvoices').innerHTML = CLAUDE_VOICES.map(([id, zh]) => `<div class="vrow${eng === 'claude' && (prefs.cvoice || 'buttery') === id ? ' on' : ''}">
+    <button class="vpick" data-cv="${id}"><b>${zh}</b><small>Claude 語音・${id}</small></button>
+    <button class="btn alt" data-try="${id}">試聽</button></div>`).join('');
+  $('bvrow').classList.toggle('on', eng === 'browser');
+  fillVoices();
+}
+async function preview(kind, id) {
+  player.stop();
+  if (kind === 'claude') {
+    try { await tts.speak(PREVIEW, { voice: id, rate: +prefs.rate, language: 'zh-TW' }); }
+    catch (e) { if (e?.code !== 'stopped') toast(e?.code === 'rate_limited' ? '試聽次數暫時達上限，請稍後再試' : e?.code === 'not_granted' ? '這裡無法使用 Claude 語音' : '試聽失敗，請再按一次'); }
+    return;
+  }
+  if (!synth) { toast('這個瀏覽器不支援內建語音'); return; }
+  const u = new SpeechSynthesisUtterance(PREVIEW), v = player.voice();
+  if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'zh-TW';
+  u.rate = +prefs.rate; let ok = false; u.onstart = () => ok = true;
+  synth.cancel(); synth.speak(u);
+  setTimeout(() => { if (!ok) noSound(); }, 3000);
+}
 
 /* ---------- notes ---------- */
 function openActions(i) {
@@ -756,7 +860,7 @@ $('pPrev').onclick = () => player.jump(player.idx - 1);
 $('pNext').onclick = () => player.jump(player.idx + 1);
 $('pPrevC').onclick = () => { if (ch > 0) openChapter(ch - 1); };
 $('pNextC').onclick = () => { if (ch < book.chapters.length - 1) openChapter(ch + 1); };
-$('pRate').onchange = e => { prefs.rate = +e.target.value; savePrefs(); if (player.playing) player.speak(); };
+$('pRate').onchange = e => { prefs.rate = +e.target.value; savePrefs(); if (tts) tts.setRate?.(prefs.rate).catch?.(() => {}); if (player.playing && engine() === 'browser') player.speak(); };
 $('aAll').onclick = async () => {
   if (batch) { stopBatch = true; return; }
   batch = true; stopBatch = false; renderAdhd();
@@ -765,8 +869,16 @@ $('aAll').onclick = async () => {
 };
 $('cards').onclick = e => { const b = e.target.closest('[data-ai]'); if (b) runOne(+b.dataset.ai); };
 $('aPdf').onclick = exportPdf;
-$('bSet').onclick = () => { fillVoices(); $('sFont').value = prefs.font; $('sFontV').textContent = prefs.font; $('sKw').checked = prefs.kw; $('dSet').showModal(); };
-$('sVoice').onchange = e => { prefs.voice = e.target.value; savePrefs(); };
+$('bSet').onclick = () => { $('sFont').value = prefs.font; $('sFontV').textContent = prefs.font; $('sKw').checked = prefs.kw; $('dSet').showModal(); };
+$('sVoice').onchange = e => { prefs.voice = e.target.value; prefs.engine = 'browser'; savePrefs(); renderVoices(); };
+$('pVoice').onclick = () => { renderVoices(); $('dVoice').showModal(); };
+$('vClose').onclick = () => { if (tts?.active()) tts.stop().catch(() => {}); synth?.cancel(); $('dVoice').close(); };
+$('dVoice').onclick = e => {
+  const t = e.target.closest('[data-try]'); if (t) { preview(t.dataset.try === 'browser' ? 'browser' : 'claude', t.dataset.try); return; }
+  const p = e.target.closest('[data-cv]'); if (!p) return;
+  if (p.dataset.cv === 'browser') prefs.engine = 'browser'; else { prefs.engine = 'claude'; prefs.cvoice = p.dataset.cv; }
+  savePrefs(); renderVoices();
+};
 $('sFont').oninput = e => { prefs.font = +e.target.value; $('sFontV').textContent = prefs.font; savePrefs(); if (view === 'read') renderText(false); };
 $('sKw').onchange = e => { prefs.kw = e.target.checked; savePrefs(); if (view === 'read') renderText(false); };
 $('sClose').onclick = () => $('dSet').close();
@@ -779,6 +891,17 @@ document.addEventListener('keydown', e => {
 const start = async data => {
   await load();
   $('pRate').value = String(prefs.rate);
+  if (window.claude?.use) window.claude.use('tts').then(t => {
+    if (!t) return; tts = t; prefs.engine ??= 'claude'; savePrefs();
+    t.onLine(({ id }) => player.onLine(id));
+    t.onState(({ state, reason }) => {
+      if (state !== 'idle') return;
+      if (reason === 'viewer_stopped' || reason === 'interrupted' || reason === 'hidden' || reason === 'time_limit') { player.playing = false; player.paused = false; setIcon(); }
+      else if (reason === 'completed' && player.playing) player.chapterDoneIfEnd();
+      else if (reason && !['replaced', 'stopped', 'completed'].includes(reason) && player.playing) player.fail({ code: reason });
+    });
+    t.setRate?.(+prefs.rate).catch?.(() => {});
+  }).catch(() => {});
   if (data?.bookId && books.find(b => b.id === data.bookId)) { openBook(data.bookId); if (data.view && data.view !== 'read') show(data.view); }
   else show('lib');
 };
