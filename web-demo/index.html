@@ -189,7 +189,7 @@ input[type=range]{width:100%;accent-color:var(--band)}
   </div>
 </div></div>
 
-<div id="player" class="player hidden"><div class="bar">
+<div id="player" class="player hidden"><div id="twPlay" class="mute hidden" role="status" style="text-align:center;font-size:13px;padding:6px 0 0"></div><div class="bar">
   <button class="ib" id="pPrevC" aria-label="上一章"><svg viewBox="0 0 24 24"><path d="M19 20L9 12l10-8zM5 19V5"/></svg></button>
   <button class="ib" id="pPrev" aria-label="上一句"><svg viewBox="0 0 24 24"><path d="M11 17l-5-5 5-5M18 17l-5-5 5-5"/></svg></button>
   <button class="play" id="pPlay" aria-label="播放"><svg viewBox="0 0 24 24" id="pIcon"><path d="M7 4l13 8-13 8z"/></svg></button>
@@ -232,7 +232,10 @@ input[type=range]{width:100%;accent-color:var(--band)}
   <div id="vClaude"><div id="cvoices"></div>
     <p class="mute" style="font-size:13px;margin:6px 0 14px">Claude 語音由你的 Claude 帳號提供，不另外收費，但有使用量上限；朗讀時會把書的文字傳給 Claude 轉成語音。</p></div>
   <p id="vNoClaude" class="mute hidden" style="font-size:14px">目前這個畫面無法使用 Claude 語音（例如在 iPhone 的 Claude App 裡），只能用手機內建語音。</p>
-  <div id="vAz"><div id="azvoices"></div>
+  <div id="vTw"><div id="twvoices"></div>
+    <p id="twState" aria-live="polite" style="font-size:14px;margin:4px 0 0"></p>
+    <p class="mute" style="font-size:13px;margin:4px 0 14px">由手機自己產生聲音，不用帳號，書的內容不會離開手機。女聲和男聲第一次使用時各要下載約 60 MB，建議用 Wi-Fi。聲音由 AI 合成（<a href="lib/tw/NOTICE.md">PrimeTTS 等開源元件</a>）。</p></div>
+  <div id="vAz"><h4 style="margin:0 0 8px">微軟語音（需要帳號和金鑰）</h4><div id="azvoices"></div>
     <p class="mute" id="azUse" style="font-size:13px;margin:6px 0"></p>
     <details id="azSet" style="margin:0 0 14px"><summary>設定微軟語音金鑰</summary>
       <label class="f" for="azKey">金鑰（KEY 1）</label>
@@ -654,13 +657,13 @@ async function azSynth(text, bookId) {
   })();
   azBusy.set(id, job); job.catch(() => {}).finally(() => azBusy.delete(id)); return job;
 }
-const azMsg = e => e?.code === 'bad_key' ? '微軟語音金鑰或區域不正確，請到「聲音」檢查' : e?.code === 'rate_limited' ? '微軟語音暫時達到用量上限，請稍後再試' : '連不上微軟語音，請檢查網路，並確認金鑰和區域是否正確';
+const azMsg = e => e?.code === 'tw_net' ? '聲音下載失敗，請檢查網路後再試一次' : e?.code === 'tw_fail' ? '這支手機無法產生這個聲音，請重新整理再試，或改用其他聲音' : e?.code === 'bad_key' ? '微軟語音金鑰或區域不正確，請到「聲音」檢查' : e?.code === 'rate_limited' ? '微軟語音暫時達到用量上限，請稍後再試' : '連不上微軟語音，請檢查網路，並確認金鑰和區域是否正確';
 /* Fixed segments per chapter, so replays hit the device's copy. In quick-read mode each shown sentence is its own segment. */
-function azSegs() {
+function azSegs(max = 300) {
   const ss = book.chapters[ch].sentences, vis = visibleSet(), out = []; let cur = null;
   ss.forEach((s, i) => {
     if (vis) { if (vis.has(i)) out.push({ from: i, to: i, text: s, at: [0] }); return; }
-    if (!cur || cur.text.length + s.length > 300) out.push(cur = { from: i, to: i, text: '', at: [] });
+    if (!cur || cur.text.length + s.length > max) out.push(cur = { from: i, to: i, text: '', at: [] });
     cur.at.push(cur.text.length); cur.text += s; cur.to = i;
   });
   return out.filter(g => /[\p{L}\p{N}]/u.test(g.text));
@@ -672,12 +675,38 @@ let audioUrl = null, audioOk = false;
 function audioUnlock() { if (audioOk) return; wav.quiet ??= beepUrl(0); audio.onended = null; audio.src = wav.quiet; audio.play().then(() => { audioOk = true; }).catch(() => {}); }
 async function audioPlay(seg, atMs) {
   if (audioUrl) URL.revokeObjectURL(audioUrl);
-  audio.src = audioUrl = URL.createObjectURL(new Blob([seg.mp3], { type: 'audio/mpeg' }));
+  audio.src = audioUrl = URL.createObjectURL(new Blob([seg.mp3], { type: seg.type || 'audio/mpeg' }));
   audio.defaultPlaybackRate = audio.playbackRate = +prefs.rate;
   if (atMs > 0) { await new Promise(r => { audio.onloadedmetadata = r; audio.onerror = r; }); audio.currentTime = atMs / 1000; }
   await audio.play(); audioOk = true;
 }
-const engine = () => prefs.engine === 'claude' && tts ? 'claude' : prefs.engine === 'azure' && azReady() ? 'azure' : 'browser';
+/* ---- On-device Taiwanese Mandarin (PrimeTTS): a worker makes the audio, nothing leaves the phone ---- */
+const TW_VOICES = [['xinran', '欣然', '女聲', 'voice-xinran.onnx', 0], ['anchen', '安辰', '男聲', 'voice-male.onnx', 1], ['bowen', '博文', '男聲', 'voice-male.onnx', 2]];
+const twOk = !window.claude && !!window.Worker && !!window.WebAssembly && location.protocol.startsWith('http');
+const twV = id => TW_VOICES.find(v => v[0] === (id || prefs.twVoice)) || TW_VOICES[0];
+let twW = null, twId = 0, twBusy = null; const twWait = [], twMem = new Map();
+function twPump() {
+  if (twBusy || !twWait.length) return; const j = twBusy = twWait.shift();
+  if (!twW) {
+    twW = new Worker('lib/tw/worker.js');
+    twW.onmessage = ({ data: d }) => { const b = twBusy; if (!b || d.id !== b.msg.id) return; if (d.progress) { twStatus(`正在下載聲音… ${Math.round(d.progress * 100)}%`); return; } twBusy = null; twStatus(''); d.error ? b.rej({ code: d.error === 'network' || /fetch/i.test(d.error) ? 'tw_net' : 'tw_fail', detail: d.error }) : b.res(d); twPump(); };
+    twW.onerror = e => { const b = twBusy; twBusy = null; twW.terminate(); twW = null; twStatus(''); b?.rej({ code: 'tw_fail', detail: e.message }); twPump(); };
+  }
+  twW.postMessage(j.msg);
+}
+const twStatus = t => { $('twState').textContent = t; if (t && player.playing) { $('twPlay').textContent = t; $('twPlay').classList.remove('hidden'); } else $('twPlay').classList.add('hidden'); };
+/* urgent: the sentence the reader waits for goes ahead of queued prefetches */
+function twSynth(text, at, urgent, vid) {
+  const v = twV(vid), key = v[0] + '|' + text; if (twMem.has(key)) return twMem.get(key).p;
+  const parts = at.map((p, i) => text.slice(p, at[i + 1] ?? text.length));
+  const job = { key, msg: { id: ++twId, op: 'say', voice: v[3], sid: v[4], parts } };
+  const p = new Promise((res, rej) => { job.res = res; job.rej = rej; }).then(d => ({ mp3: d.audio, type: 'audio/wav', marks: d.at.map((ms, i) => [ms, at[i], 0]) }));
+  p.catch(() => twMem.delete(key)); twMem.set(key, { p, job }); if (twMem.size > 8) twMem.delete(twMem.keys().next().value);
+  urgent ? twWait.unshift(job) : twWait.push(job); twPump(); return p;
+}
+const twDrop = () => { for (const j of twWait.splice(0)) { twMem.delete(j.key); j.rej({ code: 'dropped' }); } };
+const engine = () => prefs.engine === 'local' && twOk ? 'local' : prefs.engine === 'claude' && tts ? 'claude' : prefs.engine === 'azure' && azReady() ? 'azure' : 'browser';
+const fileEngine = () => engine() === 'azure' || engine() === 'local';
 const player = {
   idx: 0, playing: false, token: 0, queued: -1, paused: false,
   voice() { const vs = synth?.getVoices() || []; return vs.find(v => v.voiceURI === prefs.voice) || vs.find(v => /zh[-_]TW/i.test(v.lang)) || vs.find(v => /^zh/i.test(v.lang)) || null; },
@@ -687,7 +716,7 @@ const player = {
       if (this.paused) { this.paused = false; tts.resume().catch(e => this.fail(e)); return; }
       this.claudeStart(); return;
     }
-    if (engine() === 'azure') { audioUnlock(); this.playing = true; setIcon(); this.azStart(); return; }
+    if (fileEngine()) { audioUnlock(); this.playing = true; setIcon(); this.azStart(); return; }
     if (!synth) { toast('這個瀏覽器不支援內建語音，請在「聲音」裡改用 Claude 語音'); return; }
     this.playing = true; setIcon(); this.speak();
   },
@@ -727,16 +756,17 @@ const player = {
     if (c === 'not_granted' || c === 'unavailable') { toast('這裡無法使用 Claude 語音，已改回手機內建語音'); prefs.engine = 'browser'; savePrefs(); return; }
     toast(c === 'rate_limited' ? 'Claude 語音使用量暫時達上限，請稍後再試或改用內建語音' : c === 'no_gesture' ? '請再按一次播放鍵' : '朗讀中斷，請再按一次播放鍵');
   },
-  /* ---- Azure engine: play the segment holding the current sentence, prefetch the next ---- */
+  /* ---- Audio-file engines (Azure, on-device): play the segment holding the current sentence, prefetch the next ---- */
   async azStart() {
-    const tok = ++this.token, segs = azSegs(), k = segs.findIndex(g => g.to >= this.idx), g = segs[k];
+    const local = engine() === 'local', tok = ++this.token, segs = azSegs(local ? 60 : 300), k = segs.findIndex(g => g.to >= this.idx), g = segs[k];
     clearInterval(this.tick); audio.onended = null; audio.pause();
     if (!g) { this.chapterDone(); return; }
     if (this.idx < g.from) this.idx = g.from;
-    const mine = () => tok === this.token && this.playing, bid = book.id;
+    const mine = () => tok === this.token && this.playing, bid = book.id, make = (x, u) => local ? twSynth(x.text, x.at, u) : azSynth(x.text, bid);
+    if (local) twDrop();
     markCurrent(); scrollToCur(); saveProgress(); this.loading = true; $('pPlay').classList.add('busy');
     try {
-      const seg = await azSynth(g.text, bid); if (!mine()) return;
+      const seg = await make(g, true); if (!mine()) return;
       const len = i => (g.at[i + 1] ?? g.text.length);
       const at = g.at.map((p, i) => seg.marks.find(m => m[1] >= p && m[1] < len(i))?.[0] ?? null);
       await audioPlay(seg, this.idx > g.from ? Math.max(0, (at[this.idx - g.from] ?? 0) - 60) : 0);
@@ -750,11 +780,11 @@ const player = {
         const i = g.from + j;
         if (i !== this.idx) { this.idx = i; markCurrent(); scrollToCur(); saveProgress(); }
         const o = m ? m[1] - g.at[j] : -1;
-        if (o >= 0 && m[1] < len(j) && m !== this.word) { this.word = m; markCurrent([o, o + m[2]]); }
+        if (o >= 0 && m[2] && m[1] < len(j) && m !== this.word) { this.word = m; markCurrent([o, o + m[2]]); }
       };
       this.tick = setInterval(step, 100);
       audio.onended = () => { clearInterval(this.tick); if (!mine()) return; this.idx = g.to + 1; this.azStart(); };
-      if (segs[k + 1]) azSynth(segs[k + 1].text, bid).catch(() => {});
+      for (const x of segs.slice(k + 1, k + (local ? 4 : 2))) make(x).catch(() => {});
     } catch (e) {
       if (!mine()) return;
       this.playing = false; setIcon(); toast(e?.name === 'NotAllowedError' ? '請再按一次播放鍵' : azMsg(e));
@@ -787,18 +817,18 @@ const player = {
   pause() {
     this.playing = false; this.token++;
     if (engine() === 'claude') { if (tts.active()) { this.paused = true; this.token--; tts.pause().catch(() => {}); } }
-    else if (engine() === 'azure') this.azHalt();
+    else if (fileEngine()) { this.azHalt(); twDrop(); }
     else hush();
     setIcon(); markCurrent();
   },
   stop() { this.playing = false; this.paused = false; this.token++; if (tts?.active()) tts.stop().catch(() => {}); hush(); this.azHalt(); setIcon(); if (book && view === 'read') markCurrent(); },
   jump(i) {
     this.idx = Math.max(0, Math.min(i, book.chapters[ch].sentences.length - 1)); saveProgress();
-    if (this.playing) { if (engine() === 'claude') this.claudeStart(); else if (engine() === 'azure') this.azStart(); else this.speak(); }
+    if (this.playing) { if (engine() === 'claude') this.claudeStart(); else if (fileEngine()) this.azStart(); else this.speak(); }
     else { this.paused = false; if (tts?.active()) tts.stop().catch(() => {}); markCurrent(); scrollToCur(); }
   }
 };
-audio.onpause = () => setTimeout(() => { if (player.playing && !player.loading && engine() === 'azure' && audio.paused && !audio.ended) player.pause(); }, 400);
+audio.onpause = () => setTimeout(() => { if (player.playing && !player.loading && fileEngine() && audio.paused && !audio.ended) player.pause(); }, 400);
 function noSound() {
   const vs = synth?.getVoices() || [];
   toast(tts ? '手機內建語音沒有發出聲音。請按播放列的「聲音」改用 Claude 語音試試看'
@@ -820,7 +850,13 @@ function renderVoices() {
     <button class="vpick" data-cv="${id}"><b>${zh}</b><small>Claude 語音・${id}</small></button>
     <button class="btn alt" data-try="${id}">試聽</button></div>`).join('');
   $('bvrow').classList.toggle('on', eng === 'browser');
-  fillVoices(); renderAz();
+  fillVoices(); renderTw(); renderAz();
+}
+function renderTw() {
+  $('vTw').classList.toggle('hidden', !twOk); if (!twOk) return;
+  $('twvoices').innerHTML = TW_VOICES.map(([id, n, g]) => `<div class="vrow${engine() === 'local' && twV()[0] === id ? ' on' : ''}">
+    <button class="vpick" data-tw="${id}"><b>${n}</b><small>台灣口音・${g}・免費</small></button>
+    <button class="btn alt" data-trytw="${id}">試聽</button></div>`).join('');
 }
 let azHtml = '';
 function renderAz() {
@@ -834,6 +870,11 @@ function renderAz() {
 }
 async function preview(kind, id) {
   player.stop();
+  if (kind === 'local') {
+    audioUnlock(); const tok = player.token; twDrop(); twStatus('正在準備聲音…');
+    try { const seg = await twSynth(PREVIEW, [0], true, id); if (tok === player.token) await audioPlay(seg, 0); } catch (e) { if (e?.code !== 'dropped') toast(azMsg(e)); } finally { twStatus(''); }
+    return;
+  }
   if (kind === 'azure') {
     if (!azReady()) { toast('請先在下方貼上微軟語音金鑰並選擇區域'); return; }
     audioUnlock(); const tok = player.token, old = prefs.azVoice; prefs.azVoice = id;
@@ -1103,6 +1144,8 @@ $('ckBeep').onclick = checkBeep; $('ckSay').onclick = checkSpeech;
 $('vClose').onclick = () => { if (tts?.active()) tts.stop().catch(() => {}); hush(); if (!player.playing) audio.pause(); $('dVoice').close(); };
 $('dVoice').onclick = e => {
   const t = e.target.closest('[data-try]'); if (t) { preview(t.dataset.try === 'browser' ? 'browser' : 'claude', t.dataset.try); return; }
+  const tt = e.target.closest('[data-trytw]'); if (tt) { preview('local', tt.dataset.trytw); return; }
+  const tw = e.target.closest('[data-tw]'); if (tw) { player.stop(); prefs.engine = 'local'; prefs.twVoice = tw.dataset.tw; savePrefs(); renderVoices(); return; }
   const ta = e.target.closest('[data-tryaz]'); if (ta) { preview('azure', ta.dataset.tryaz); return; }
   const a = e.target.closest('[data-az]');
   if (a) { if (!azReady()) { toast('請先在下方貼上微軟語音金鑰並選擇區域'); $('azSet').open = true; return; } player.stop(); prefs.engine = 'azure'; prefs.azVoice = a.dataset.az; savePrefs(); renderVoices(); return; }
