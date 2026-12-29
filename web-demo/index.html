@@ -118,6 +118,8 @@ input[type=range]{width:100%;accent-color:var(--band)}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:96px;background:#14211f;color:#fff;padding:10px 16px;border-radius:10px;z-index:20;max-width:90vw;font-size:14px}
 #pdfstage{position:fixed;left:-10000px;top:0;width:794px;background:#fff;color:#14211f}
 #pdfstage .blk{padding:0 56px}
+.play.busy{animation:pb 1s ease-in-out infinite alternate}@keyframes pb{to{opacity:.45}}
+@media(prefers-reduced-motion:reduce){.play.busy{animation:none;opacity:.6}}
 </style>
 </head>
 <body>
@@ -230,6 +232,15 @@ input[type=range]{width:100%;accent-color:var(--band)}
   <div id="vClaude"><div id="cvoices"></div>
     <p class="mute" style="font-size:13px;margin:6px 0 14px">Claude 語音由你的 Claude 帳號提供，不另外收費，但有使用量上限；朗讀時會把書的文字傳給 Claude 轉成語音。</p></div>
   <p id="vNoClaude" class="mute hidden" style="font-size:14px">目前這個畫面無法使用 Claude 語音（例如在 iPhone 的 Claude App 裡），只能用手機內建語音。</p>
+  <div id="vAz"><div id="azvoices"></div>
+    <p class="mute" id="azUse" style="font-size:13px;margin:6px 0"></p>
+    <details id="azSet" style="margin:0 0 14px"><summary>設定微軟語音金鑰</summary>
+      <label class="f" for="azKey">金鑰（KEY 1）</label>
+      <input type="password" id="azKey" class="f" autocomplete="off" style="width:100%;border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--card);font-size:16px">
+      <label class="f" for="azRegion">位置／區域</label>
+      <select class="f" id="azRegion"><option value="">請選擇</option><option value="eastasia">eastasia（東亞）</option><option value="southeastasia">southeastasia（東南亞）</option><option value="japaneast">japaneast（日本東部）</option><option value="japanwest">japanwest（日本西部）</option><option value="koreacentral">koreacentral（韓國中部）</option><option value="eastus">eastus（美國東部）</option><option value="eastus2">eastus2（美國東部 2）</option><option value="westus2">westus2（美國西部 2）</option><option value="westeurope">westeurope（西歐）</option></select>
+      <p class="mute" style="font-size:13px;margin:6px 0 0">金鑰只存在這個瀏覽器裡。朗讀時，書的文字會傳給微軟轉成語音，轉好的聲音存在手機裡，重聽不會再計算用量。</p>
+    </details></div>
   <div class="vrow" id="bvrow">
     <button class="vpick" data-cv="browser"><b>手機內建語音</b><small>免費、可離線</small></button>
     <button class="btn alt" data-try="browser">試聽</button>
@@ -595,7 +606,78 @@ function say(u, onSilent) {
 let tts = null;
 const CLAUDE_VOICES = [['buttery','溫潤'],['airy','輕柔'],['glassy','清亮'],['rounded','沉穩']];
 const PREVIEW = '你好，我是你的朗讀員。今天想一起讀哪一本書呢？';
-const engine = () => prefs.engine === 'claude' && tts ? 'claude' : 'browser';
+/* ---- Azure engine: Taiwanese Mandarin as real audio files, cached on the device ---- */
+const AZ_VOICES = [['zh-TW-HsiaoChenNeural', '曉臻', '女聲'], ['zh-TW-HsiaoYuNeural', '曉雨', '女聲'], ['zh-TW-YunJheNeural', '雲哲', '男聲']];
+const azReady = () => !window.claude && !!prefs.azKey && !!prefs.azRegion;
+const azVoice = () => prefs.azVoice || AZ_VOICES[0][0];
+let azDb = null, azSdk = null;
+const azOpen = () => azDb ??= new Promise(res => {
+  try {
+    const r = indexedDB.open('audiobook-audio', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('seg', { keyPath: 'id' }).createIndex('bookId', 'bookId');
+    r.onsuccess = () => res(r.result); r.onerror = r.onblocked = () => res(null);
+  } catch { res(null); }
+});
+const azStore = async (mode, fn) => { const d = await azOpen(); if (!d) return; return new Promise(res => { const t = d.transaction('seg', mode), r = fn(t.objectStore('seg')); t.oncomplete = () => res(r?.result); t.onerror = t.onabort = () => res(); }); };
+const azForget = bookId => azStore('readwrite', s => { s.index('bookId').openCursor(IDBKeyRange.only(bookId)).onsuccess = e => { const c = e.target.result; if (c) { c.delete(); c.continue(); } }; });
+const azLoadSdk = () => azSdk ??= new Promise((res, rej) => {
+  const s = document.createElement('script'); s.src = 'lib/speech-sdk.js';
+  s.onload = () => { try { SpeechSDK.Recognizer.enableTelemetry(false); } catch {} res(SpeechSDK); };
+  s.onerror = () => { azSdk = null; s.remove(); rej({ code: 'network' }); }; document.head.append(s);
+});
+/* Azure bills a Chinese character as two. */
+const azCost = t => [...t].reduce((n, c) => n + (/\p{Script=Han}/u.test(c) ? 2 : 1), 0);
+const azMonth = () => new Date().toISOString().slice(0, 7);
+function azCount(t) { if (prefs.azMonth !== azMonth()) { prefs.azMonth = azMonth(); prefs.azUsed = 0; } prefs.azUsed = (prefs.azUsed || 0) + azCost(t); savePrefs(); }
+const azBusy = new Map();
+/* Returns { mp3, marks: [[ms, pos, len], ...] } for a piece of text, from the device when it was made before. */
+async function azSynth(text, bookId) {
+  const voice = azVoice(), h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(voice + '|' + text));
+  const id = [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, '0')).join('');
+  if (azBusy.has(id)) return azBusy.get(id);
+  const job = (async () => {
+    const hit = await azStore('readonly', s => s.get(id)); if (hit) return hit;
+    const sdk = await azLoadSdk(), cfg = sdk.SpeechConfig.fromSubscription(prefs.azKey, prefs.azRegion);
+    cfg.speechSynthesisVoiceName = voice; cfg.speechSynthesisOutputFormat = sdk.SpeechSynthesisOutputFormat.Audio24Khz48KBitRateMonoMp3;
+    const syn = new sdk.SpeechSynthesizer(cfg, null), marks = []; let cur = 0, timer;
+    syn.wordBoundary = (_, e) => { const p = text.indexOf(e.text, cur); if (!e.text || p < 0 || p - cur > 60) return; marks.push([e.audioOffset / 1e4, p, e.text.length]); cur = p + e.text.length; };
+    try {
+      const r = await new Promise((res, rej) => { timer = setTimeout(() => rej({ code: 'network' }), 45000); syn.speakTextAsync(text, res, m => rej({ code: 'network', detail: String(m) })); });
+      if (r.reason !== sdk.ResultReason.SynthesizingAudioCompleted || !r.audioData?.byteLength) {
+        const d = r.errorDetails || '';
+        throw { code: /429|quota|throttl|too many/i.test(d) ? 'rate_limited' : /401|403|auth|subscription/i.test(d) ? 'bad_key' : 'network', detail: d };
+      }
+      azCount(text);
+      const seg = { id, bookId, mp3: r.audioData, marks };
+      azStore('readwrite', s => s.put(seg)); return seg;
+    } finally { clearTimeout(timer); syn.close(); }
+  })();
+  azBusy.set(id, job); job.catch(() => {}).finally(() => azBusy.delete(id)); return job;
+}
+const azMsg = e => e?.code === 'bad_key' ? '微軟語音金鑰或區域不正確，請到「聲音」檢查' : e?.code === 'rate_limited' ? '微軟語音暫時達到用量上限，請稍後再試' : '連不上微軟語音，請檢查網路，並確認金鑰和區域是否正確';
+/* Fixed segments per chapter, so replays hit the device's copy. In quick-read mode each shown sentence is its own segment. */
+function azSegs() {
+  const ss = book.chapters[ch].sentences, vis = visibleSet(), out = []; let cur = null;
+  ss.forEach((s, i) => {
+    if (vis) { if (vis.has(i)) out.push({ from: i, to: i, text: s, at: [0] }); return; }
+    if (!cur || cur.text.length + s.length > 300) out.push(cur = { from: i, to: i, text: '', at: [] });
+    cur.at.push(cur.text.length); cur.text += s; cur.to = i;
+  });
+  return out.filter(g => /[\p{L}\p{N}]/u.test(g.text));
+}
+const wav = { quiet: null };
+const audio = new Audio(); audio.preload = 'auto';
+let audioUrl = null, audioOk = false;
+/* iPhone only lets an element play later if it first played inside a tap. */
+function audioUnlock() { if (audioOk) return; wav.quiet ??= beepUrl(0); audio.onended = null; audio.src = wav.quiet; audio.play().then(() => { audioOk = true; }).catch(() => {}); }
+async function audioPlay(seg, atMs) {
+  if (audioUrl) URL.revokeObjectURL(audioUrl);
+  audio.src = audioUrl = URL.createObjectURL(new Blob([seg.mp3], { type: 'audio/mpeg' }));
+  audio.defaultPlaybackRate = audio.playbackRate = +prefs.rate;
+  if (atMs > 0) { await new Promise(r => { audio.onloadedmetadata = r; audio.onerror = r; }); audio.currentTime = atMs / 1000; }
+  await audio.play(); audioOk = true;
+}
+const engine = () => prefs.engine === 'claude' && tts ? 'claude' : prefs.engine === 'azure' && azReady() ? 'azure' : 'browser';
 const player = {
   idx: 0, playing: false, token: 0, queued: -1, paused: false,
   voice() { const vs = synth?.getVoices() || []; return vs.find(v => v.voiceURI === prefs.voice) || vs.find(v => /zh[-_]TW/i.test(v.lang)) || vs.find(v => /^zh/i.test(v.lang)) || null; },
@@ -605,6 +687,7 @@ const player = {
       if (this.paused) { this.paused = false; tts.resume().catch(e => this.fail(e)); return; }
       this.claudeStart(); return;
     }
+    if (engine() === 'azure') { audioUnlock(); this.playing = true; setIcon(); this.azStart(); return; }
     if (!synth) { toast('這個瀏覽器不支援內建語音，請在「聲音」裡改用 Claude 語音'); return; }
     this.playing = true; setIcon(); this.speak();
   },
@@ -644,6 +727,47 @@ const player = {
     if (c === 'not_granted' || c === 'unavailable') { toast('這裡無法使用 Claude 語音，已改回手機內建語音'); prefs.engine = 'browser'; savePrefs(); return; }
     toast(c === 'rate_limited' ? 'Claude 語音使用量暫時達上限，請稍後再試或改用內建語音' : c === 'no_gesture' ? '請再按一次播放鍵' : '朗讀中斷，請再按一次播放鍵');
   },
+  /* ---- Azure engine: play the segment holding the current sentence, prefetch the next ---- */
+  async azStart() {
+    const tok = ++this.token, segs = azSegs(), k = segs.findIndex(g => g.to >= this.idx), g = segs[k];
+    clearInterval(this.tick); audio.onended = null; audio.pause();
+    if (!g) { this.chapterDone(); return; }
+    if (this.idx < g.from) this.idx = g.from;
+    const mine = () => tok === this.token && this.playing, bid = book.id;
+    markCurrent(); scrollToCur(); saveProgress(); this.loading = true; $('pPlay').classList.add('busy');
+    try {
+      const seg = await azSynth(g.text, bid); if (!mine()) return;
+      const len = i => (g.at[i + 1] ?? g.text.length);
+      const at = g.at.map((p, i) => seg.marks.find(m => m[1] >= p && m[1] < len(i))?.[0] ?? null);
+      await audioPlay(seg, this.idx > g.from ? Math.max(0, (at[this.idx - g.from] ?? 0) - 60) : 0);
+      if (!mine()) { if (!this.playing) audio.pause(); return; }
+      this.media();
+      const step = () => {
+        if (!mine()) { clearInterval(this.tick); return; }
+        const ms = audio.currentTime * 1000; let m = null, j = this.idx - g.from;
+        for (const x of seg.marks) { if (x[0] > ms + 40) break; m = x; }
+        at.forEach((t, i) => { if (t != null && t <= ms + 40) j = Math.max(j, i); });
+        const i = g.from + j;
+        if (i !== this.idx) { this.idx = i; markCurrent(); scrollToCur(); saveProgress(); }
+        const o = m ? m[1] - g.at[j] : -1;
+        if (o >= 0 && m[1] < len(j) && m !== this.word) { this.word = m; markCurrent([o, o + m[2]]); }
+      };
+      this.tick = setInterval(step, 100);
+      audio.onended = () => { clearInterval(this.tick); if (!mine()) return; this.idx = g.to + 1; this.azStart(); };
+      if (segs[k + 1]) azSynth(segs[k + 1].text, bid).catch(() => {});
+    } catch (e) {
+      if (!mine()) return;
+      this.playing = false; setIcon(); toast(e?.name === 'NotAllowedError' ? '請再按一次播放鍵' : azMsg(e));
+    } finally { if (tok === this.token) { this.loading = false; $('pPlay').classList.remove('busy'); } }
+  },
+  azHalt() { clearInterval(this.tick); audio.onended = null; audio.pause(); this.loading = false; $('pPlay').classList.remove('busy'); },
+  media() {
+    const m = navigator.mediaSession; if (!m || !window.MediaMetadata) return;
+    m.metadata = new MediaMetadata({ title: book.chapters[ch].title, artist: book.author || '', album: book.title });
+    const on = (k, f) => { try { m.setActionHandler(k, f); } catch {} };
+    on('play', () => this.play()); on('pause', () => this.pause());
+    on('previoustrack', () => this.jump(this.idx - 1)); on('nexttrack', () => this.jump(this.idx + 1));
+  },
   /* ---- browser engine: one utterance per sentence ---- */
   speak() {
     const ss = book.chapters[ch].sentences, vis = visibleSet();
@@ -663,20 +787,22 @@ const player = {
   pause() {
     this.playing = false; this.token++;
     if (engine() === 'claude') { if (tts.active()) { this.paused = true; this.token--; tts.pause().catch(() => {}); } }
+    else if (engine() === 'azure') this.azHalt();
     else hush();
     setIcon(); markCurrent();
   },
-  stop() { this.playing = false; this.paused = false; this.token++; if (tts?.active()) tts.stop().catch(() => {}); hush(); setIcon(); if (book && view === 'read') markCurrent(); },
+  stop() { this.playing = false; this.paused = false; this.token++; if (tts?.active()) tts.stop().catch(() => {}); hush(); this.azHalt(); setIcon(); if (book && view === 'read') markCurrent(); },
   jump(i) {
     this.idx = Math.max(0, Math.min(i, book.chapters[ch].sentences.length - 1)); saveProgress();
-    if (this.playing) { if (engine() === 'claude') this.claudeStart(); else this.speak(); }
+    if (this.playing) { if (engine() === 'claude') this.claudeStart(); else if (engine() === 'azure') this.azStart(); else this.speak(); }
     else { this.paused = false; if (tts?.active()) tts.stop().catch(() => {}); markCurrent(); scrollToCur(); }
   }
 };
+audio.onpause = () => setTimeout(() => { if (player.playing && !player.loading && engine() === 'azure' && audio.paused && !audio.ended) player.pause(); }, 400);
 function noSound() {
   const vs = synth?.getVoices() || [];
   toast(tts ? '手機內建語音沒有發出聲音。請按播放列的「聲音」改用 Claude 語音試試看'
-    : vs.length ? '聽不到聲音嗎？請確認 iPhone 側邊的靜音開關沒打開、音量已調大，或改用 Safari 開啟這個頁面'
+    : vs.length ? '聽不到聲音嗎？請確認 iPhone 側邊的靜音開關沒打開、音量已調大，或到「聲音」改用台灣口音'
     : '這個瀏覽器沒有可用的朗讀聲音，請改用 Safari 或 Chrome 開啟這個頁面');
 }
 function setIcon() { $('pIcon').innerHTML = player.playing ? '<path d="M6 4h4v16H6zM14 4h4v16h-4z"/>' : '<path d="M7 4l13 8-13 8z"/>'; $('pPlay').setAttribute('aria-label', player.playing ? '暫停' : '播放'); }
@@ -689,15 +815,32 @@ if (synth) synth.onvoiceschanged = () => { if ($('dVoice').open) renderVoices();
 function renderVoices() {
   const eng = engine();
   $('vClaude').classList.toggle('hidden', !tts);
-  $('vNoClaude').classList.toggle('hidden', !!tts);
+  $('vNoClaude').classList.toggle('hidden', !!tts || !window.claude);
   $('cvoices').innerHTML = CLAUDE_VOICES.map(([id, zh]) => `<div class="vrow${eng === 'claude' && (prefs.cvoice || 'buttery') === id ? ' on' : ''}">
     <button class="vpick" data-cv="${id}"><b>${zh}</b><small>Claude 語音・${id}</small></button>
     <button class="btn alt" data-try="${id}">試聽</button></div>`).join('');
   $('bvrow').classList.toggle('on', eng === 'browser');
-  fillVoices();
+  fillVoices(); renderAz();
+}
+let azHtml = '';
+function renderAz() {
+  $('vAz').classList.toggle('hidden', !!window.claude); if (window.claude) return;
+  const html = AZ_VOICES.map(([id, n, g]) => `<div class="vrow${engine() === 'azure' && azVoice() === id ? ' on' : ''}">
+    <button class="vpick" data-az="${id}"><b>${n}</b><small>台灣口音・${g}</small></button>
+    <button class="btn alt" data-tryaz="${id}">試聽</button></div>`).join('');
+  if (html !== azHtml) $('azvoices').innerHTML = azHtml = html; // keep the buttons in place, or a tap that also leaves the key field is lost
+  $('azKey').value = prefs.azKey || ''; $('azRegion').value = prefs.azRegion || '';
+  $('azUse').textContent = azReady() ? `這支手機本月已轉換約 ${(prefs.azMonth === azMonth() ? prefs.azUsed || 0 : 0).toLocaleString()} 字元，免費額度是每月 500,000 字元（一個中文字算 2 個字元）。` : '';
 }
 async function preview(kind, id) {
   player.stop();
+  if (kind === 'azure') {
+    if (!azReady()) { toast('請先在下方貼上微軟語音金鑰並選擇區域'); return; }
+    audioUnlock(); const tok = player.token, old = prefs.azVoice; prefs.azVoice = id;
+    const job = azSynth(PREVIEW, 'preview'); prefs.azVoice = old;
+    try { const seg = await job; if (tok === player.token) await audioPlay(seg, 0); renderAz(); } catch (e) { toast(azMsg(e)); }
+    return;
+  }
   if (kind === 'claude') {
     try { await tts.speak(PREVIEW, { voice: id, rate: +prefs.rate, language: 'zh-TW' }); }
     catch (e) { if (e?.code !== 'stopped') toast(e?.code === 'rate_limited' ? '試聽次數暫時達上限，請稍後再試' : e?.code === 'not_granted' ? '這裡無法使用 Claude 語音' : '試聽失敗，請再按一次'); }
@@ -710,12 +853,12 @@ async function preview(kind, id) {
   say(u, noSound);
 }
 /* ---- sound check: tells "the phone is silent" apart from "speech is silent" ---- */
-function beepUrl() {
+function beepUrl(vol = 12000) {
   const sr = 22050, n = sr, b = new DataView(new ArrayBuffer(44 + n * 2));
   const w = (o, t) => [...t].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0)));
   w(0, 'RIFF'); b.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt '); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true);
   b.setUint32(24, sr, true); b.setUint32(28, sr * 2, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true); w(36, 'data'); b.setUint32(40, n * 2, true);
-  for (let i = 0; i < n; i++) b.setInt16(44 + i * 2, Math.sin(i / sr * 2 * Math.PI * (i < n / 2 ? 523 : 659)) * 12000 * Math.min(1, i / 500, (n - i) / 500), true);
+  for (let i = 0; i < n; i++) b.setInt16(44 + i * 2, Math.sin(i / sr * 2 * Math.PI * (i < n / 2 ? 523 : 659)) * vol * Math.min(1, i / 500, (n - i) / 500), true);
   return URL.createObjectURL(new Blob([b.buffer], { type: 'audio/wav' }));
 }
 let beep = null;
@@ -902,7 +1045,7 @@ $('books').onclick = async e => {
   const d = e.target.closest('[data-del]');
   if (d) { e.stopPropagation(); const b = books.find(x => x.id === d.dataset.del);
     if (await confirmBox('刪除書籍', `要刪除《${b.title}》以及它的筆記和重點嗎？`)) {
-      await del('books', b.id); books = books.filter(x => x !== b);
+      azForget(b.id); await del('books', b.id); books = books.filter(x => x !== b);
       for (const n of notes.filter(n => n.bookId === b.id)) await del('notes', n.id); notes = notes.filter(n => n.bookId !== b.id);
       for (const k of Object.keys(insights)) if (insights[k].bookId === b.id) { await del('insights', k); delete insights[k]; }
       if (b.id === 'sample') { prefs.sampleRemoved = true; savePrefs(); }
@@ -939,7 +1082,7 @@ $('pPrev').onclick = () => player.jump(player.idx - 1);
 $('pNext').onclick = () => player.jump(player.idx + 1);
 $('pPrevC').onclick = () => { if (ch > 0) openChapter(ch - 1); };
 $('pNextC').onclick = () => { if (ch < book.chapters.length - 1) openChapter(ch + 1); };
-$('pRate').onchange = e => { prefs.rate = +e.target.value; savePrefs(); if (tts) tts.setRate?.(prefs.rate).catch?.(() => {}); if (player.playing && engine() === 'browser') player.speak(); };
+$('pRate').onchange = e => { prefs.rate = +e.target.value; savePrefs(); if (tts) tts.setRate?.(prefs.rate).catch?.(() => {}); audio.defaultPlaybackRate = audio.playbackRate = prefs.rate; if (player.playing && engine() === 'browser') player.speak(); };
 $('aAll').onclick = async () => {
   if (batch) { stopBatch = true; return; }
   batch = true; stopBatch = false; renderAdhd();
@@ -951,11 +1094,19 @@ $('aPdf').onclick = exportPdf;
 $('bSet').onclick = async () => { $('sKeyBox').classList.toggle('hidden', !!(await samplePromise)); $('sKey').value = prefs.apiKey || ''; $('sFont').value = prefs.font; $('sFontV').textContent = prefs.font; $('sKw').checked = prefs.kw; $('dSet').showModal(); };
 $('sVoice').onchange = e => { prefs.voice = e.target.value; prefs.engine = 'browser'; savePrefs(); renderVoices(); };
 $('pVoice').onclick = () => { renderVoices(); $('dVoice').showModal(); };
+$('azKey').onchange = $('azRegion').onchange = () => {
+  const had = azReady(); prefs.azKey = $('azKey').value.trim(); prefs.azRegion = $('azRegion').value;
+  if (!had && azReady()) prefs.engine = 'azure';
+  savePrefs(); renderVoices();
+};
 $('ckBeep').onclick = checkBeep; $('ckSay').onclick = checkSpeech;
-$('vClose').onclick = () => { if (tts?.active()) tts.stop().catch(() => {}); hush(); $('dVoice').close(); };
+$('vClose').onclick = () => { if (tts?.active()) tts.stop().catch(() => {}); hush(); if (!player.playing) audio.pause(); $('dVoice').close(); };
 $('dVoice').onclick = e => {
   const t = e.target.closest('[data-try]'); if (t) { preview(t.dataset.try === 'browser' ? 'browser' : 'claude', t.dataset.try); return; }
-  const p = e.target.closest('[data-cv]'); if (!p) return;
+  const ta = e.target.closest('[data-tryaz]'); if (ta) { preview('azure', ta.dataset.tryaz); return; }
+  const a = e.target.closest('[data-az]');
+  if (a) { if (!azReady()) { toast('請先在下方貼上微軟語音金鑰並選擇區域'); $('azSet').open = true; return; } player.stop(); prefs.engine = 'azure'; prefs.azVoice = a.dataset.az; savePrefs(); renderVoices(); return; }
+  const p = e.target.closest('[data-cv]'); if (!p) return; player.stop();
   if (p.dataset.cv === 'browser') prefs.engine = 'browser'; else { prefs.engine = 'claude'; prefs.cvoice = p.dataset.cv; }
   savePrefs(); renderVoices();
 };
